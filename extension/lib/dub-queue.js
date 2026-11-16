@@ -1,5 +1,6 @@
 import { archiveKeys } from "./audio-composer.js";
 import { idbDel, idbSet, idbSetAll, idbValuesWithPrefix } from "./idb-kv.js";
+import { notifySyncChange } from "./interpret-sync.js";
 
 const prefix = "dub-queue:";
 const order = row => row.order ?? row.added ?? 0;
@@ -8,7 +9,9 @@ export async function loadDubJobs() {
   return (await idbValuesWithPrefix(prefix)).sort((a, b) => order(a) - order(b));
 }
 export async function saveDubJob(row) {
-  if (!await idbSet(prefix + row.id, row)) throw Error("预处理队列保存失败，请检查浏览器存储空间");
+  const saved = { ...row, updatedAt: Date.now() };
+  if (!await idbSet(prefix + saved.id, saved)) throw Error("预处理队列保存失败，请检查浏览器存储空间");
+  notifySyncChange({ kind: "idb", key: prefix + saved.id });
 }
 export const unfinished = row => ["queued", "running"].includes(row.status);
 
@@ -54,8 +57,9 @@ export class DubQueue {
       if (previous && (unfinished(previous) || previous.status === "paused")) return;
       const added = Date.now();
       const lastOrder = [...this.rows.values()].reduce((last, row) => Math.max(last, order(row)), 0);
+      const ownerId = typeof chrome !== "undefined" ? chrome.runtime?.id || "" : "";
       const row = { ...input, media: input.media ?? previous?.media, poster: input.poster || previous?.poster,
-        added, order: Math.max(added, lastOrder + 1), status: "queued", detail: "" };
+        ownerId, added, order: Math.max(added, lastOrder + 1), status: "queued", detail: "" };
       await this.save(row);
       this.rows.delete(row.id);
       this.rows.set(row.id, row);
@@ -83,7 +87,8 @@ export class DubQueue {
       const row = this.rows.get(id);
       if (!row || (paused ? !unfinished(row) : row.status !== "paused")) return;
       if (paused) await this.stopBackground(id);
-      const next = { ...row, status: paused ? "paused" : "queued", detail: "" };
+      const ownerId = paused ? row.ownerId || "" : (typeof chrome !== "undefined" ? chrome.runtime?.id || row.ownerId || "" : "");
+      const next = { ...row, ownerId, status: paused ? "paused" : "queued", detail: "" };
       await this.save(next);
       this.rows.set(id, next);
     });
@@ -99,17 +104,21 @@ export class DubQueue {
       // Renumber together so legacy entries with identical timestamps can also move.
       const next = waiting.find(row => !this.live.has(row.id) && row.status !== "paused");
       if (this.background && next && this.background.id !== next.id) await this.stopBackground(this.background.id);
-      const moved = waiting.map((row, i) => ({ ...row, order: i }));
+      const now = Date.now();
+      const moved = waiting.map((row, i) => ({ ...row, order: i, updatedAt: now }));
       if (!await idbSetAll(Object.fromEntries(moved.map(row => [prefix + row.id, row])))) throw Error("队列顺序保存失败");
-      for (const row of moved) this.rows.get(row.id).order = row.order;
+      for (const row of moved) { this.rows.get(row.id).order = row.order; this.rows.get(row.id).updatedAt = row.updatedAt; }
+      notifySyncChange({ kind: "idbBatch", keys: moved.map(row => prefix + row.id) });
     });
   }
 
   remove(id) {
     return this.update(async () => {
       await this.stopBackground(id);
-      if (!await idbDel([prefix + id, ...archiveKeys(id)])) throw Error("删除配音失败");
+      const keys = [prefix + id, ...archiveKeys(id)];
+      if (!await idbDel(keys)) throw Error("删除配音失败");
       this.rows.delete(id);
+      notifySyncChange({ kind: "idbDelete", keys, deletedAt: Date.now() });
     });
   }
 
@@ -126,9 +135,12 @@ export class DubQueue {
   }
 
   async run() {
+    const selfId = typeof chrome !== "undefined" ? chrome.runtime?.id || "" : "";
     for (;;) {
       await this.writes;
-      const row = [...this.rows.values()].filter(r => r.status === "queued" && !this.live.has(r.id)).sort((a, b) => order(a) - order(b))[0];
+      const row = [...this.rows.values()]
+        .filter(r => r.status === "queued" && !this.live.has(r.id) && (!r.ownerId || !selfId || r.ownerId === selfId))
+        .sort((a, b) => order(a) - order(b))[0];
       if (!row) return;
       const controller = new AbortController();
       const done = this.processRow(row, controller.signal);

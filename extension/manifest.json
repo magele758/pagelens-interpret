@@ -11,6 +11,7 @@
   },
   "action": {
     "default_title": "PageLens 同传",
+    "default_popup": "sidepanel/index.html?mode=popup",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -19,6 +20,10 @@
   },
   "side_panel": {
     "default_path": "sidepanel/index.html"
+  },
+  "options_ui": {
+    "page": "sidepanel/index.html?view=settings",
+    "open_in_tab": true
   },
   "background": {
     "service_worker": "sw.js",
@@ -60,7 +65,7 @@
         "default": "Alt+I",
         "mac": "Alt+I"
       },
-      "description": "打开 PageLens 同传侧栏"
+      "description": "打开 PageLens 同传"
     }
   }
 }

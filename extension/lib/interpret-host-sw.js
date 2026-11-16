@@ -50,10 +50,53 @@ export function createInterpretRouter({
         if (res?.ok) return { ok: true, jobs: unifiedDubList(res.jobs, archives, res.live || []) };
       }
       const jobs = await loadDubJobs();
-      if (jobs.some(unfinished)) await resumePending();
+      const selfId = chromeApi?.runtime?.id || "";
+      if (jobs.some(row => unfinished(row) && (!row.ownerId || !selfId || row.ownerId === selfId))) await resumePending();
       return { ok: true, jobs: unifiedDubList(jobs.map(({ media, ...row }) => row), archives, []) };
     }
-    if (["queueDelete", "queuePause", "queueContinue", "queueMove"].includes(msg.op)) return doc.withDocument(() => forward(msg));
+    if (["queueDelete", "queuePause", "queueContinue", "queueMove", "queuePreviewPlay", "compactToggle", "compactGenerateFull"].includes(msg.op)) {
+      return doc.withDocument(() => forward(msg));
+    }
+    if (msg.op === "queuePreviewState") {
+      if (!(await doc.exists())) return { ok: true, state: { playing: false, id: "", currentTime: 0, duration: 0 } };
+      return forward(msg);
+    }
+    if (msg.op === "queuePreviewStop") {
+      if (!(await doc.exists())) return { ok: true };
+      return forward(msg);
+    }
+    if (msg.op === "compactState") {
+      if (!(await doc.exists())) {
+        return {
+          ok: true,
+          state: {
+            sessionOpen: false,
+            playing: false,
+            pendingAutoplay: false,
+            fullGenerating: false,
+            complete: false,
+            rate: 1,
+            currentTime: 0,
+            duration: 0,
+            message: "",
+            caption: null,
+            tabId: null,
+            videoId: "",
+            title: "",
+            url: "",
+          },
+        };
+      }
+      return forward(msg);
+    }
+    if (msg.op === "compactStop") {
+      if (!(await doc.exists())) return { ok: true };
+      return forward(msg);
+    }
+    if (["compactSeek", "compactRate"].includes(msg.op)) {
+      if (!(await doc.exists())) return { ok: false, error: "纯享音频未启动" };
+      return forward(msg);
+    }
     if (msg.op === "start") return doc.withDocument(() => forward(msg));
     if (!(await doc.exists())) {
       if (msg.op === "list") return { ok: true, tasks: [] };
@@ -99,7 +142,8 @@ export function createInterpretRouter({
   }
 
   async function resumePending() {
-    if (!(await loadDubJobs()).some(unfinished)) return;
+    const selfId = chromeApi?.runtime?.id || "";
+    if (!(await loadDubJobs()).some(row => unfinished(row) && (!row.ownerId || !selfId || row.ownerId === selfId))) return;
     await chromeApi.alarms.create("pl.queue.watch", { delayInMinutes: 1 });
     await doc.withDocument(() => forward({ op: "queueResume" }));
   }

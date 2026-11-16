@@ -10,6 +10,7 @@ import { deleteMediaArchive, loadFullMediaArchive } from "../lib/audio-composer.
 import { injectVideo } from "../lib/chrome.js";
 import { clearVideoDubCache } from "../lib/dub-cache.js";
 import { InterpretController } from "../lib/interpret-controller.js";
+import { INTERPRET_CMD } from "../lib/interpret-messages.js";
 import { dubArchiveVersion } from "../lib/interpret-policy.js";
 import { videoIdentity } from "../lib/library.js";
 import { formatTime } from "../lib/prompts.js";
@@ -154,7 +155,49 @@ let compactActionPending = false;
 let compactRevision = 0;
 let compactFullGenerating = false;
 let compactGenerationMessage = "";
+let compactHostMirror = null;
 const COMPACT_RATES = [1.0, 1.25, 1.5, 2.0];
+const isPopupMode = () => typeof location !== "undefined" && new URLSearchParams(location.search).get("mode") === "popup";
+
+function applyCompactHostState(hostState) {
+  if (!hostState) return;
+  compactHostMirror = hostState;
+  compactSessionOpen = Boolean(hostState.sessionOpen);
+  compactPlaying = Boolean(hostState.playing);
+  compactPendingAutoplay = Boolean(hostState.pendingAutoplay);
+  compactFullGenerating = Boolean(hostState.fullGenerating);
+  compactGenerationComplete = Boolean(hostState.complete);
+  compactRate = Number(hostState.rate) || 1.0;
+  compactGenerationMessage = hostState.message || "";
+  if (hostState.sessionOpen) $("compact-player-bar")?.classList.remove("hidden");
+  const live = $("cp-caption"), zh = $("cp-zh"), src = $("cp-src");
+  if (live && zh && src) {
+    if (hostState.caption?.zh || hostState.caption?.src) {
+      live.classList.remove("hidden");
+      zh.textContent = hostState.caption.zh || "";
+      src.textContent = hostState.caption.src || "";
+    } else if (!hostState.sessionOpen) {
+      live.classList.add("hidden");
+    }
+  }
+  renderCompactPlayer();
+  renderTranscribeAction();
+  if (typeof renderContext === "function") renderContext();
+}
+
+async function compactHostCommand(op, extra = {}) {
+  const res = await chrome.runtime.sendMessage({ type: INTERPRET_CMD, op, ...extra });
+  if (!res?.ok) throw new Error(res?.error || "纯享音频后台未响应");
+  if (res.state) applyCompactHostState(res.state);
+  return res.state;
+}
+
+if (typeof chrome !== "undefined" && chrome.runtime?.onMessage?.addListener && isPopupMode()) {
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === "pl.compact.state" && msg.state) applyCompactHostState(msg.state);
+    return false;
+  });
+}
 
 function stopCompactAudioElement() {
   if (compactPlayerTimer) {
@@ -177,6 +220,10 @@ function stopCompactAudioElement() {
 }
 
 function stopCompactPlayback() {
+  if (isPopupMode() && typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    void chrome.runtime.sendMessage({ type: INTERPRET_CMD, op: "compactStop" }).catch(() => {});
+  }
+  compactHostMirror = null;
   compactRevision++;
   compactSessionOpen = false;
   compactFullGenerating = false;
@@ -200,6 +247,9 @@ function stopCompactPlayback() {
 }
 
 function getCompactDuration() {
+  if (isPopupMode() && compactHostMirror && (compactHostMirror.sessionOpen || compactHostMirror.duration > 0)) {
+    return Number(compactHostMirror.duration) || 0;
+  }
   if (compactStreamPlayer) {
     return compactStreamPlayer.getTotalDuration();
   }
@@ -217,6 +267,9 @@ function getCompactDuration() {
 }
 
 function getCompactCurrentTime() {
+  if (isPopupMode() && compactHostMirror && (compactHostMirror.sessionOpen || compactHostMirror.currentTime > 0)) {
+    return Number(compactHostMirror.currentTime) || 0;
+  }
   if (compactStreamPlayer) {
     return compactStreamPlayer.getCurrentPlaybackTime();
   }
@@ -441,6 +494,23 @@ async function startCompactArchivePlayback(audioBlob, archive) {
 }
 
 async function toggleCompactPlayback() {
+  if (isPopupMode()) {
+    if (compactActionPending) return;
+    compactActionPending = true;
+    try {
+      const target = (typeof mediaActionTab === "function" ? mediaActionTab() : state.tab);
+      if (state.dubPlaying) stopDubPlayback();
+      await compactHostCommand("compactToggle", {
+        tab: target ? { id: target.id, url: target.url || "", title: target.title || "" } : null,
+        settings: state.settings,
+      });
+    } catch (err) {
+      pushError("纯享音频：" + (err?.message || err));
+    } finally {
+      compactActionPending = false;
+    }
+    return;
+  }
   if (compactActionPending) return;
   compactActionPending = true;
   try { await performCompactToggle(); }
@@ -574,6 +644,10 @@ async function performCompactToggle() {
 }
 
 function seekCompactPlayback(ratio) {
+  if (isPopupMode()) {
+    void compactHostCommand("compactSeek", { ratio }).catch(() => {});
+    return;
+  }
   const r = Math.max(0, Math.min(1, Number(ratio) || 0));
 
   if (compactStreamPlayer) {
@@ -598,6 +672,10 @@ function seekCompactPlayback(ratio) {
 }
 
 function changeCompactRate() {
+  if (isPopupMode()) {
+    void compactHostCommand("compactRate").catch(() => {});
+    return;
+  }
   const idx = COMPACT_RATES.indexOf(compactRate);
   compactRate = COMPACT_RATES[(idx + 1) % COMPACT_RATES.length];
   if (compactStreamPlayer) {
@@ -658,6 +736,25 @@ async function regenerateCurrentDubbing() {
 }
 
 async function generateFullCompactAudio() {
+  if (isPopupMode()) {
+    if (compactActionPending) return;
+    compactActionPending = true;
+    try {
+      const target = (typeof mediaActionTab === "function" ? mediaActionTab() : state.tab);
+      if (!target?.id) return;
+      if (state.dubPlaying) stopDubPlayback();
+      $("compact-player-bar")?.classList.remove("hidden");
+      await compactHostCommand("compactGenerateFull", {
+        tab: { id: target.id, url: target.url || "", title: target.title || "" },
+        settings: state.settings,
+      });
+    } catch (err) {
+      pushError("完整生成：" + (err?.message || err));
+    } finally {
+      compactActionPending = false;
+    }
+    return;
+  }
   if (compactFullGenerating) { stopCompactPlayback(); return; }
   const source = (typeof mediaActionTab === "function" ? mediaActionTab() : state.tab);
   if (compactActionPending || !source?.id) return;
@@ -814,7 +911,16 @@ function clearCompactSegments() {
 }
 
 
+async function syncCompactHostState() {
+  if (!isPopupMode() || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: INTERPRET_CMD, op: "compactState" });
+    if (res?.ok && res.state) applyCompactHostState(res.state);
+  } catch { /* ignore */ }
+}
+
 export {
+  syncCompactHostState,
   interpretController,
   compactController,
   dubPlayerAudio,

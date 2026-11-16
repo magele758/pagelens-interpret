@@ -1,8 +1,10 @@
 import { openDubFolder } from "./dub-folder.js";
 import { canMoveDubJob } from "../lib/dub-queue.js";
 import { INTERPRET_CMD } from "../lib/interpret-messages.js";
+import { SYNC_APPLIED_MSG } from "../lib/interpret-sync.js";
 import { loadFullMediaArchive } from "../lib/audio-composer.js";
 import { videoIdentity } from "../lib/library.js";
+import { formatTime } from "../lib/prompts.js";
 import { bindMediaSource, isVideoPack, isVideoUrl, packForMediaWrite, mediaActionTab } from "./tab-context.js";
 import { state } from "./state.js";
 import { $ } from "./dom.js";
@@ -59,65 +61,77 @@ function videoCover(row) {
 
 export function bindDubQueue(toggleDubPlayback) {
   const panel = $("dub-queue"), list = $("queue-items"), status = $("queue-status"), player = $("queue-player");
-  let timer, signature, objectUrl, previewId, revision = 0;
+  let timer, signature, revision = 0;
+  let previewState = { playing: false, id: "", currentTime: 0, duration: 0 };
   const missing = new Set();
   const busy = new Set();
-  const report = err => { status.textContent = err.message; };
+  const report = err => { if (status) status.textContent = err.message; };
+
   async function command(op, data = {}) {
     const res = await chrome.runtime.sendMessage({ type: INTERPRET_CMD, op, ...data });
     if (!res?.ok) throw Error(res?.error || "预处理后台未响应");
     return res;
   }
+
   async function add(tab) {
     if (!tab?.url) throw Error("请选择视频网页");
     await command("queueAdd", { tab: { url: tab.url, title: tab.title, id: tab.id } });
     missing.delete(videoIdentity(tab.url));
-    status.textContent = "已加入队列";
+    if (status) status.textContent = "已加入队列";
     await refresh();
   }
-  async function listen(row) {
-    const archive = await loadFullMediaArchive(row.id);
-    const audio = archive?.compactAudioBlob || archive?.audioBlob;
-    if (!audio) {
-      missing.add(row.id);
-      await refresh();
-      throw Error("音频缓存已清除或过期，请重新处理");
+
+  function applyPreviewState(next) {
+    const wasId = previewState.id;
+    const wasPlaying = previewState.playing;
+    previewState = next || { playing: false, id: "", currentTime: 0, duration: 0 };
+    if (previewState.playing && status) {
+      const cur = formatTime(previewState.currentTime || 0);
+      const dur = previewState.duration > 0 ? formatTime(previewState.duration) : "--:--";
+      status.textContent = `后台试听中 ${cur} / ${dur}`;
+    } else if (wasPlaying && !previewState.playing && status && status.textContent.startsWith("后台试听中")) {
+      status.textContent = "";
     }
-    player.pause();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    previewId = row.id;
-    player.src = objectUrl = URL.createObjectURL(audio);
-    player.hidden = false;
-    await player.play();
+    if (wasId !== previewState.id || wasPlaying !== previewState.playing) {
+      signature = null;
+      void refresh().catch(() => {});
+    }
   }
+
+  async function listen(row) {
+    if (previewState.playing && previewState.id === row.id) {
+      const res = await command("queuePreviewStop");
+      applyPreviewState(res.state);
+      return;
+    }
+    const res = await command("queuePreviewPlay", { id: row.id });
+    applyPreviewState(res.state);
+  }
+
   async function syncPlayback(row) {
     const tab = mediaActionTab();
     if (!tab?.id || videoIdentity(tab.url) !== row.id) throw Error("请先切回此视频的标签页");
     const archive = await loadFullMediaArchive(row.id);
     if (!archive?.audioBlob) throw Error("缓存已清除或过期，请重新加入队列");
     if (mediaActionTab()?.id !== tab.id || mediaActionTab()?.url !== tab.url) return;
-    player.pause();
+    await command("queuePreviewStop").catch(() => {});
+    if (player) player.pause();
     const pack = packForMediaWrite(tab.id);
     pack.archive = archive;
     bindMediaSource(tab, pack);
     await toggleDubPlayback();
   }
+
   async function remove(row) {
     await command("queueDelete", { id: row.id });
-    if (previewId === row.id) {
-      player.pause();
-      player.removeAttribute("src");
-      player.load();
-      player.hidden = true;
-      URL.revokeObjectURL(objectUrl);
-      objectUrl = previewId = null;
-    }
+    if (previewState.id === row.id) applyPreviewState({ playing: false, id: "", currentTime: 0, duration: 0 });
     for (const pack of [state.pack, state.mediaPack]) {
       if (pack?.archive?.videoId === row.id) pack.archive = null;
     }
     missing.delete(row.id);
-    status.textContent = "已删除";
+    if (status) status.textContent = "已删除";
   }
+
   async function refresh() {
     const request = ++revision;
     const { jobs } = await command("queueList");
@@ -126,16 +140,18 @@ export function bindDubQueue(toggleDubPlayback) {
     const rows = jobs.map(row => row.status === "ready" && ((row.expireAt && row.expireAt <= Date.now()) || missing.has(row.id)) ? { ...row, status: "expired" } : row);
     const tab = state.tab;
     const canAdd = Boolean(tab?.id && (isVideoPack(state.pack) || isVideoUrl(tab.url)));
-    $("queue-add").disabled = !canAdd;
-    $("queue-add").textContent = canAdd ? "加入队列 · " + (tab.title || tab.url) : "切换到视频标签页即可加入队列";
+    if ($("queue-add")) {
+      $("queue-add").disabled = !canAdd;
+      $("queue-add").textContent = canAdd ? "加入队列 · " + (tab.title || tab.url) : "切换到视频标签页即可加入队列";
+    }
     const currentId = videoIdentity(mediaActionTab()?.url);
-    const next = JSON.stringify([currentId, rows]);
+    const next = JSON.stringify([currentId, previewState.playing ? previewState.id : "", rows]);
     if (next === signature) return;
     signature = next;
     const focused = list.contains(document.activeElement) && document.activeElement.dataset.actionKey;
     list.replaceChildren();
-    if (!rows.length) status.textContent = "队列为空";
-    else if (status.textContent === "队列为空") status.textContent = "";
+    if (!rows.length && status && !previewState.playing) status.textContent = "队列为空";
+    else if (status && status.textContent === "队列为空") status.textContent = "";
     const waiting = rows.filter(canMoveDubJob);
     for (const row of rows) {
       const item = document.createElement("li");
@@ -177,7 +193,8 @@ export function bindDubQueue(toggleDubPlayback) {
       if (row.status === "queued" || row.status === "running") button("pause", "暂停后台处理", () => op("queuePause"));
       if (row.status === "paused") button("play", "继续处理", () => op("queueContinue"));
       if (row.status === "ready") {
-        button("play", "试听", () => listen(row));
+        const isThisPlaying = previewState.playing && previewState.id === row.id;
+        button(isThisPlaying ? "pause" : "play", isThisPlaying ? "停止试听" : "后台试听", () => listen(row));
         if (row.id === currentId) button("sync", "对齐配音", () => syncPlayback(row));
       }
       if (["failed", "expired"].includes(row.status)) button("retry", "重新处理", () => add({ url: row.url, title: row.title }));
@@ -205,19 +222,39 @@ export function bindDubQueue(toggleDubPlayback) {
     }
     if (focused) Array.from(list.querySelectorAll("[data-action-key]")).find(el => el.dataset.actionKey === focused)?.focus({ preventScroll: true });
   }
+
   const folder = $("queue-folder");
-  folder.replaceChildren(icon("folder"));
-  folder.onclick = async () => {
-    folder.disabled = true;
-    try { await openDubFolder(status); } catch (err) { report(err); }
-    finally { folder.disabled = false; }
-  };
-  $("queue-add").onclick = () => add(state.tab).catch(report);
-  panel.ontoggle = () => {
+  if (folder) {
+    folder.replaceChildren(icon("folder"));
+    folder.onclick = async () => {
+      folder.disabled = true;
+      try { await openDubFolder(status); } catch (err) { report(err); }
+      finally { folder.disabled = false; }
+    };
+  }
+  if ($("queue-add")) $("queue-add").onclick = () => add(state.tab).catch(report);
+
+  const startPolling = () => {
     clearInterval(timer);
-    if (panel.open) {
+    if (panel?.open) {
+      void command("queuePreviewState").then(res => { if (res?.state) applyPreviewState(res.state); }).catch(() => {});
       void refresh().catch(report);
       timer = setInterval(() => refresh().catch(report), 2000);
     }
   };
+  if (panel) {
+    panel.ontoggle = startPolling;
+    if (panel.open) startPolling();
+  }
+
+  chrome.runtime?.onMessage?.addListener((msg) => {
+    if (msg?.type === "pl.preview.state") applyPreviewState(msg.state);
+    if (msg?.type === SYNC_APPLIED_MSG && (msg.kinds?.includes("dubQueue") || msg.kinds?.includes("archive"))) {
+      signature = null;
+      if (panel?.open) void refresh().catch(() => {});
+    }
+    return false;
+  });
+
+  return { refresh };
 }

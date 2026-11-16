@@ -9,6 +9,7 @@ import {
   getCompactDuration,
   regenerateCurrentDubbing,
   seekCompactPlayback,
+  syncCompactHostState,
   toggleCompactPlayback,
   toggleDubPlayback,
 } from "./compact-player.js";
@@ -31,7 +32,7 @@ import {
 import { copyText, nativeInstallCommand, paintNativeHostStatus, refreshNativeHost } from "./native-host-ui.js";
 import { bindSettingsPage, settingsPage } from "./panel-refs.js";
 import { downloadText, resolveWindowId, setView } from "./session.js";
-import { renderSettingsForm } from "./settings-form.js";
+import { refreshTtsRefLabel, renderSettingsForm } from "./settings-form.js";
 import { createSettingsPage } from "./settings-page.js";
 import { state } from "./state.js";
 import { refreshTab } from "./tab-context.js";
@@ -44,6 +45,13 @@ import {
 import { cleanExpiredMediaArchives } from "../lib/audio-composer.js";
 import { injectVideo } from "../lib/chrome.js";
 import { exportDebugLogFresh } from "../lib/debug-log.js";
+import {
+  SYNC_APPLIED_MSG,
+  SYNC_NOW_MSG,
+  SYNC_STATUS_MSG,
+  resolveSyncPeerId,
+  saveSyncPeerId,
+} from "../lib/interpret-sync.js";
 import { testLangfuseConnection } from "../lib/langfuse.js";
 import { formatTime } from "../lib/prompts.js";
 import {
@@ -51,13 +59,99 @@ import {
   defaultSettings,
   isModelReady,
   loadSettings,
+  normalizeSettings,
   resolveModel,
   saveSettings,
 } from "../lib/storage.js";
 import { getSharedAudioContext } from "../lib/streaming-audio-player.js";
 import { abortRecording } from "../lib/tab-audio.js";
 
+const queryParams = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const UI_MODE = queryParams.get("mode") || (queryParams.get("view") === "settings" ? "tab" : "sidepanel");
+const INITIAL_VIEW = queryParams.get("view") === "settings" ? "settings" : "chat";
+
+if (typeof document !== "undefined") {
+  document.documentElement.dataset.mode = UI_MODE;
+}
+
+function paintSyncUi(status) {
+  const pill = $("btn-sync-pill");
+  const detail = $("sync-status-text");
+  if (!status) return;
+  if (pill) {
+    pill.classList.remove("ok", "bad");
+    if (status.connected) {
+      pill.textContent = "已同步";
+      pill.classList.add("ok");
+      const time = status.lastSyncAt ? new Date(status.lastSyncAt).toLocaleTimeString() : "刚刚";
+      pill.title = `已与 PageLens 同步（${time}），点击立即再同步`;
+    } else if (status.lastError) {
+      pill.textContent = "同步离线";
+      pill.classList.add("bad");
+      pill.title = `未能连接 PageLens（${status.lastError}），请确认 PageLens 已启用后点击重试`;
+    } else {
+      pill.textContent = "同步";
+    }
+  }
+  if (detail) {
+    detail.className = status.connected ? "status ok" : status.lastError ? "status bad" : "status";
+    if (status.connected) {
+      const time = status.lastSyncAt ? new Date(status.lastSyncAt).toLocaleTimeString() : "刚刚";
+      const counts = status.lastResult
+        ? ` · 拉取 ${status.lastResult.pulled || 0} / 推送 ${status.lastResult.pushed || 0}`
+        : "";
+      detail.textContent = `已连接 PageLens · 上次同步 ${time}${counts}`;
+    } else {
+      detail.textContent = status.lastError
+        ? `未连接 PageLens：${status.lastError}（请确认 PageLens 扩展已启用）`
+        : "尚未同步";
+    }
+  }
+}
+
+async function triggerSyncNow(reason = "manual") {
+  const pill = $("btn-sync-pill");
+  if (pill) pill.textContent = "同步中…";
+  try {
+    const res = await chrome.runtime.sendMessage({ type: SYNC_NOW_MSG, reason });
+    if (res?.status) paintSyncUi(res.status);
+    return res;
+  } catch (err) {
+    paintSyncUi({ connected: false, lastError: err?.message || String(err) });
+    return null;
+  }
+}
+
+function openDetailedSettings() {
+  if (UI_MODE === "popup") {
+    const url = chrome.runtime.getURL("sidepanel/index.html?view=settings");
+    chrome.tabs?.create?.({ url }).then(() => window.close()).catch(() => {});
+    return;
+  }
+  if (state.view === "settings") {
+    setView("chat");
+    return;
+  }
+  renderSettingsForm();
+  setView("settings");
+}
+
 function wire() {
+  if (UI_MODE === "popup") {
+    $("btn-open-sidepanel")?.classList.remove("hidden");
+    $("btn-open-sidepanel")?.addEventListener("click", async () => {
+      try {
+        const winId = await resolveWindowId();
+        if (winId != null && chrome.sidePanel?.open) {
+          await chrome.sidePanel.open({ windowId: winId });
+          window.close();
+        }
+      } catch (err) {
+        pushError("无法打开侧栏：" + (err?.message || err));
+      }
+    });
+  }
+
   if (!settingsPage) {
     bindSettingsPage(createSettingsPage({
       root: $("view-settings"),
@@ -70,10 +164,30 @@ function wire() {
       },
     }));
   }
+
+  $("btn-sync-pill")?.addEventListener("click", () => {
+    void triggerSyncNow("manual");
+  });
+  $("btn-sync-now")?.addEventListener("click", async () => {
+    const peerInput = $("sync-peer-id");
+    const statusEl = $("sync-status-text");
+    try {
+      if (peerInput) await saveSyncPeerId(peerInput.value);
+      if (statusEl) { statusEl.textContent = "正在与 PageLens 双向同步…"; statusEl.className = "status"; }
+      await triggerSyncNow("manual");
+      state.settings = await loadSettings();
+      renderSettingsForm();
+      renderModelLine();
+    } catch (err) {
+      if (statusEl) { statusEl.textContent = err?.message || String(err); statusEl.className = "status bad"; }
+    }
+  });
+
   $("btn-debug-export")?.addEventListener("click", async () => {
     const json = await exportDebugLogFresh();
     downloadText(`pagelens-interpret-debug-${Date.now()}.json`, json, "application/json");
   });
+
   $("text-model-pick")?.addEventListener("change", async (e) => {
     const value = String(e.target.value || "");
     const sep = value.indexOf("::");
@@ -87,15 +201,9 @@ function wire() {
     }
     renderModelLine();
   });
+
   try {
-    on("btn-settings", "click", () => {
-      if (state.view === "settings") {
-        setView("chat");
-        return;
-      }
-      renderSettingsForm();
-      setView("settings");
-    });
+    on("btn-settings", "click", () => openDetailedSettings());
     on("btn-media-toggle", "click", () => {
       state.mediaExpanded = !state.mediaExpanded;
       writeUiPref("mediaExpanded", state.mediaExpanded);
@@ -112,9 +220,15 @@ function wire() {
     on("btn-add-video", "click", () => toggleVideoPicker());
     on("btn-download-audio", "click", () => downloadCompactAudio());
     on("btn-back", "click", () => {
+      if (UI_MODE === "tab") {
+        window.close();
+        return;
+      }
       setView("chat");
     });
+
     bindDubQueue(toggleDubPlayback);
+
     $("btn-interpret")?.addEventListener("click", () => {
       getSharedAudioContext();
       startInterpret();
@@ -183,6 +297,9 @@ function wire() {
       const button = $("btn-save");
       button.disabled = true;
       try {
+        if ($("sync-peer-id")) {
+          await saveSyncPeerId($("sync-peer-id").value);
+        }
         if ($("langfuse-enabled")) {
           if (!state.settings.langfuse) state.settings.langfuse = {};
           state.settings.langfuse.enabled = $("langfuse-enabled").checked;
@@ -194,7 +311,7 @@ function wire() {
         state.settings = await saveSettings(state.settings);
         applyUiFont(state.settings.uiFont);
         renderModelLine();
-        $("save-status").textContent = "已保存到本机";
+        $("save-status").textContent = "已保存到本机并同步";
         $("save-status").className = "status ok";
         settingsPage?.refreshSummary();
       } catch (error) {
@@ -204,6 +321,7 @@ function wire() {
         button.disabled = false;
       }
     });
+
     $("langfuse-enabled")?.addEventListener("change", (e) => {
       if (!state.settings.langfuse) state.settings.langfuse = {};
       state.settings.langfuse.enabled = e.target.checked;
@@ -267,6 +385,27 @@ function wire() {
     $("btn-native-test")?.addEventListener("click", async () => {
       await refreshNativeHost();
     });
+
+    chrome.storage?.onChanged?.addListener((changes, area) => {
+      if (area === "local" && changes.settings?.newValue) {
+        state.settings = normalizeSettings(changes.settings.newValue);
+        applyUiFont(state.settings.uiFont);
+        applyUiTheme(state.settings.uiTheme, state.settings.uiThemeColors);
+        renderModelLine();
+        if (state.view === "settings") renderSettingsForm();
+      }
+    });
+    chrome.runtime?.onMessage?.addListener((msg) => {
+      if (msg?.type !== SYNC_APPLIED_MSG) return false;
+      const kinds = Array.isArray(msg.kinds) ? msg.kinds : [];
+      if (kinds.includes("ttsRef")) refreshTtsRefLabel().catch(() => {});
+      if (kinds.includes("archive") || kinds.includes("captions")) refreshTab().catch(() => {});
+      chrome.runtime.sendMessage({ type: SYNC_STATUS_MSG }).then((res) => {
+        if (res?.status) paintSyncUi(res.status);
+      }).catch(() => {});
+      return false;
+    });
+
     chrome.tabs?.onActivated?.addListener(() => {
       refreshTab();
     });
@@ -292,7 +431,7 @@ function markWired() {
 }
 
 async function boot() {
-  console.info("[pagelens-interpret] boot");
+  console.info("[pagelens-interpret] boot", UI_MODE, INITIAL_VIEW);
   try {
     try {
       state.settings = (await applyOptionalLocalSettings()) || (await loadSettings());
@@ -309,6 +448,12 @@ async function boot() {
     markWired();
     applyMediaLayout();
     renderModelLine();
+    if ($("sync-peer-id")) {
+      $("sync-peer-id").value = await resolveSyncPeerId({ role: "interpret" });
+    }
+    if (UI_MODE === "tab" && $("btn-back")) {
+      $("btn-back").textContent = "关闭设置页";
+    }
     console.info("[pagelens-interpret] wired");
   } catch (err) {
     console.error("[pagelens-interpret] boot ui", err);
@@ -316,10 +461,15 @@ async function boot() {
   }
   refreshNativeHost({ silent: true }).catch(() => {});
   await resolveWindowId().catch(() => {});
+  await triggerSyncNow("panel-boot");
+  state.settings = await loadSettings().catch(() => state.settings);
+  applyUiFont(state.settings.uiFont);
+  applyUiTheme(state.settings.uiTheme, state.settings.uiThemeColors);
+  renderModelLine();
   refreshTab().catch((err) => console.warn("[pagelens-interpret] tab", err));
+  syncCompactHostState().catch(() => {});
   cleanExpiredMediaArchives().catch(() => {});
-  if (!isModelReady(resolveModel(state.settings, "text"))) {
-    console.warn("[pagelens-interpret] boot no-model");
+  if (INITIAL_VIEW === "settings" || (!isModelReady(resolveModel(state.settings, "text")) && UI_MODE !== "popup")) {
     try {
       renderSettingsForm();
     } catch (err) {
