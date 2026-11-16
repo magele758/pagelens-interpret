@@ -662,9 +662,12 @@ export function installInterpretSync({
     return writeSyncRecord(kind, key, decoded);
   }
 
-  async function syncWithPeer({ reason = "auto" } = {}) {
+  async function syncWithPeer({ reason = "auto", force = reason === "manual" } = {}) {
     return runSerial(async () => {
       if (syncInProgress) return lastStatus;
+      if (!force && reason === "panel-boot" && lastStatus.connected && lastStatus.lastSyncAt > 0) {
+        return lastStatus;
+      }
       syncInProgress = true;
       const { peerId, state } = await readSyncState();
       lastStatus = { ...lastStatus, peerId };
@@ -903,7 +906,7 @@ export function installInterpretSync({
       return true;
     }
     if (msg?.type === SYNC_NOW_MSG) {
-      syncWithPeer({ reason: msg.reason || "manual" }).then((status) => sendResponse({ ok: status.connected, status }), (err) => sendResponse({ ok: false, error: err?.message }));
+      syncWithPeer({ reason: msg.reason || "manual", force: msg.force ?? (msg.reason !== "panel-boot") }).then((status) => sendResponse({ ok: status.connected, status }), (err) => sendResponse({ ok: false, error: err?.message }));
       return true;
     }
     if (msg?.type === SYNC_STATUS_MSG) {

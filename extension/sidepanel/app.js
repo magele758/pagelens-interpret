@@ -461,11 +461,15 @@ async function boot() {
   }
   refreshNativeHost({ silent: true }).catch(() => {});
   await resolveWindowId().catch(() => {});
-  await triggerSyncNow("panel-boot");
-  state.settings = await loadSettings().catch(() => state.settings);
-  applyUiFont(state.settings.uiFont);
-  applyUiTheme(state.settings.uiTheme, state.settings.uiThemeColors);
-  renderModelLine();
+  const statusRes = await chrome.runtime?.sendMessage?.({ type: SYNC_STATUS_MSG }).catch(() => null);
+  if (statusRes?.status) paintSyncUi(statusRes.status);
+  if (!statusRes?.status?.connected || !statusRes?.status?.lastSyncAt) {
+    await triggerSyncNow("panel-boot");
+    state.settings = await loadSettings().catch(() => state.settings);
+    applyUiFont(state.settings.uiFont);
+    applyUiTheme(state.settings.uiTheme, state.settings.uiThemeColors);
+    renderModelLine();
+  }
   refreshTab().catch((err) => console.warn("[pagelens-interpret] tab", err));
   syncCompactHostState().catch(() => {});
   cleanExpiredMediaArchives().catch(() => {});
