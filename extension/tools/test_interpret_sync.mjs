@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installMemoryIndexedDB } from "./idb_mem.mjs";
-import { idbGet, idbSet } from "../lib/idb-kv.js";
+import { idbDel, idbGet, idbSet } from "../lib/idb-kv.js";
+import { saveFullMediaArchive } from "../lib/audio-composer.js";
+import { encodeMonoWav } from "../lib/tts.js";
 import {
   INTERPRET_EXTENSION_ID,
   PAGELENS_EXTENSION_ID,
@@ -172,4 +174,48 @@ test("bidirectional sync migrates PageLens settings & data and syncs changes bac
   assert.equal(pagelensChrome.storage.store.settings.hitlMode, "strict");
   assert.equal(pagelensChrome.storage.store.settings.text.summaryInputTokens, 150000);
   assert.ok(await idbGet("dub-queue:yt:demo"));
+});
+
+test("archive manifest uses pl.media.info metadata and syncs/deletes info alongside archive", async () => {
+  installMemoryIndexedDB();
+  const bus = makeExtensionBus();
+  const pagelensChrome = bus.createChrome(PAGELENS_EXTENSION_ID, {});
+  const interpretChrome = bus.createChrome(INTERPRET_EXTENSION_ID, {});
+
+  const wav = encodeMonoWav(new Float32Array(1600), 16000);
+  const archive = await saveFullMediaArchive({
+    videoId: "yt:syncinfo",
+    title: "Info Sync",
+    url: "https://youtu.be/syncinfo",
+    duration: 10,
+    audioBlob: wav,
+    complete: true,
+  });
+  // Orphan info record without a backing pl.media.archive. record must be ignored.
+  await idbSet("pl.media.info.yt:orphan", { id: "yt:orphan", added: 500, playable: true });
+
+  const pagelensSync = installInterpretSync({ role: "pagelens", chromeApi: pagelensChrome });
+  const manifest = await pagelensSync.handleExternal({ type: "pl.sync.getManifest" });
+  assert.equal(manifest.records["pl.media.archive.yt:syncinfo"].ts, archive.createdAt);
+  assert.equal(manifest.records["pl.media.archive.yt:syncinfo"].complete, true);
+  assert.equal(manifest.records["pl.media.archive.yt:orphan"], undefined);
+
+  const readRes = await pagelensSync.handleExternal({
+    type: "pl.sync.beginRead",
+    kind: "idb",
+    key: "pl.media.archive.yt:syncinfo",
+  });
+  assert.equal(readRes.exists, true);
+  assert.equal(readRes.payload.info.id, "yt:syncinfo");
+
+  const interpretSync = installInterpretSync({ role: "interpret", chromeApi: interpretChrome });
+  await interpretSync.handleExternal({
+    type: "pl.sync.deleteRecord",
+    kind: "idbDelete",
+    keys: ["pl.media.archive.yt:syncinfo"],
+    deletedAt: Date.now(),
+  });
+  assert.equal(await idbGet("pl.media.archive.yt:syncinfo"), undefined);
+  assert.equal(await idbGet("pl.media.info.yt:syncinfo"), undefined);
+  await idbDel(["pl.media.info.yt:orphan"]);
 });

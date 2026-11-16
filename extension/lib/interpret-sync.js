@@ -33,7 +33,7 @@ const CHUNK_RAW_BYTES = 2 * 1024 * 1024; // 2 MiB raw -> ~2.67 MiB base64 (< 64 
 const TRANSFER_TTL_MS = 120_000;
 
 const ARCHIVE_PREFIX = "pl.media.archive.";
-const ARCHIVE_INFO_PREFIX = "pl.media.archive-info.";
+const ARCHIVE_INFO_PREFIX = "pl.media.info.";
 const DUB_QUEUE_PREFIX = "dub-queue:";
 const DUB_CACHE_PREFIX = "dub-v2:";
 const CAPTION_ITEM_PREFIX = "pl.asr.item.";
@@ -328,7 +328,7 @@ async function readIdbEntriesWithPrefix(prefix) {
 export function idbRecordTimestamp(key, value) {
   if (!value || typeof value !== "object") return 0;
   if (key.startsWith(ARCHIVE_INFO_PREFIX) || key.startsWith(ARCHIVE_PREFIX)) {
-    return Number(value.createdAt) || 0;
+    return Number(value.createdAt ?? value.added) || 0;
   }
   if (key.startsWith(DUB_QUEUE_PREFIX)) {
     return Number(value.updatedAt) || Number(value.added) || 0;
@@ -447,13 +447,17 @@ export function installInterpretSync({
     for (const { key, value } of await readIdbEntriesWithPrefix(DUB_QUEUE_PREFIX)) {
       if (value) records[key] = { ts: idbRecordTimestamp(key, value), status: value.status, ownerId: value.ownerId || "" };
     }
+    const archiveKeysList = (await idbListKeys(ARCHIVE_PREFIX)) || [];
+    const archiveKeySet = new Set(archiveKeysList);
     for (const { key, value } of await readIdbEntriesWithPrefix(ARCHIVE_INFO_PREFIX)) {
       if (!value) continue;
       const archiveKey = ARCHIVE_PREFIX + key.slice(ARCHIVE_INFO_PREFIX.length);
-      records[archiveKey] = { ts: Number(value.createdAt) || 0, complete: value.complete === true };
+      if (!archiveKeySet.has(archiveKey)) continue;
+      const complete = typeof value.complete === "boolean" ? value.complete : Boolean(value.playable);
+      records[archiveKey] = { ts: Number(value.createdAt ?? value.added) || 0, complete };
     }
-    // Fallback for legacy archives that do not yet have an archive-info record.
-    for (const key of (await idbListKeys(ARCHIVE_PREFIX)) || []) {
+    // Fallback for legacy archives that do not yet have a metadata info record.
+    for (const key of archiveKeysList) {
       if (records[key]) continue;
       const val = await idbGet(key);
       if (val) records[key] = { ts: Number(val.createdAt) || 0, complete: val.complete === true };
@@ -586,10 +590,14 @@ export function installInterpretSync({
     }
     if (kind === "idbDelete" && Array.isArray(keys) && keys.length) {
       const safe = keys.filter(isSyncableIdbKey);
-      if (!safe.length) return;
-      await idbDel(safe);
+      const expanded = new Set(safe);
+      for (const k of safe) {
+        if (k.startsWith(ARCHIVE_PREFIX)) expanded.add(ARCHIVE_INFO_PREFIX + k.slice(ARCHIVE_PREFIX.length));
+      }
+      if (!expanded.size) return;
+      await idbDel([...expanded]);
       const updates = {};
-      for (const k of safe) updates[k] = ts;
+      for (const k of expanded) updates[k] = ts;
       await writeTombstones(updates);
       broadcastApplied(["dubQueue", "archive", "dubCache"]);
     }
@@ -777,7 +785,10 @@ export function installInterpretSync({
           await pushRecordToPeer(peerId, "ttsRef", TTS_REF_KEY);
         }
       } else if (msg.kind === "idb" && msg.key) {
-        await clearTombstones([msg.key]);
+        const toClear = msg.key.startsWith(ARCHIVE_PREFIX)
+          ? [msg.key, ARCHIVE_INFO_PREFIX + msg.key.slice(ARCHIVE_PREFIX.length)]
+          : [msg.key];
+        await clearTombstones(toClear);
         await pushRecordToPeer(peerId, "idb", msg.key);
       } else if (msg.kind === "idbBatch" && Array.isArray(msg.keys)) {
         await clearTombstones(msg.keys);
