@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PageLens 同传</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="dub-queue.css" />
+  <link rel="stylesheet" href="themes.css" />
+  <link rel="stylesheet" href="settings.css" />
+  <style>
+    /* Standalone interpretation layout refinements */
+    #view-chat {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px 12px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    #view-chat.hidden {
+      display: none !important;
+    }
+    #media-zone {
+      margin: 0;
+      flex-shrink: 0;
+    }
+    .interpret-footer {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--line, rgba(0,0,0,0.08));
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8V4z"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-12-5 12"/><path d="M14 18h6"/></symbol>
+    <symbol id="i-headphone" viewBox="0 0 24 24"><path d="M3 14v-3a9 9 0 0 1 18 0v3"/><path d="M21 16a2 2 0 0 1-2 2h-1v-8h1a2 2 0 0 1 2 2zM3 16a2 2 0 0 0 2 2h1v-8H5a2 2 0 0 0-2 2z"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m23 9-6 6M17 9l6 6"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="8" r="1"/><circle cx="15" cy="8" r="1"/><circle cx="7" cy="13" r="1"/><path d="M14 21v-6h7"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  </svg>
+
+  <div id="app">
+    <header class="header">
+      <div class="brand">
+        <span class="mark"></span> PageLens 同传
+      </div>
+      <nav class="icon-btns" aria-label="全局功能">
+        <button type="button" id="btn-debug-export" class="icon-btn" aria-label="运行日志" data-tooltip="导出运行日志">
+          <svg class="ico"><use href="#i-log"/></svg>
+        </button>
+        <button type="button" id="btn-settings" class="icon-btn" aria-label="设置" data-tooltip="设置">
+          <svg class="ico"><use href="#i-gear"/></svg>
+        </button>
+      </nav>
+    </header>
+
+    <div id="workspace" class="workspace">
+      <section id="view-chat" class="view">
+        <details id="dub-queue" open>
+          <summary>同传预处理队列</summary>
+          <div class="queue-toolbar">
+            <button type="button" class="secondary mini" id="queue-add">将当前视频加入队列</button>
+            <button type="button" class="secondary mini" id="queue-folder" title="打开音频目录" aria-label="打开音频目录"></button>
+          </div>
+          <div id="queue-status" role="status"></div>
+          <ol id="queue-items"></ol>
+          <audio id="queue-player" controls hidden></audio>
+        </details>
+
+        <section id="media-zone" class="media-zone" aria-label="音视频工具">
+          <div class="media-bar">
+            <button type="button" id="btn-media-toggle" class="icon-btn" aria-expanded="true" aria-controls="media-body" aria-label="收起音视频工具" data-tooltip="收起音视频工具">
+              <svg class="ico" id="media-toggle-ico"><use href="#i-chevron-up"/></svg>
+            </button>
+            <div class="media-bar-label">
+              <span class="media-kicker" id="media-heading">音视频工具</span>
+              <strong id="media-collapsed-title" class="media-collapsed-title hidden"></strong>
+            </div>
+            <div class="media-status" id="media-status">
+              <span class="media-dot"></span>
+              <span id="media-status-label">就绪</span>
+            </div>
+            <button type="button" id="btn-media-mini-pause" class="media-mini-pause hidden" aria-label="暂停播放" data-tooltip="暂停播放">
+              <svg class="ico"><use href="#i-pause"/></svg>
+            </button>
+          </div>
+
+          <div id="media-body" class="media-body">
+            <div class="media-title-row">
+              <strong id="media-active-title" class="media-active-title">尚未选择视频</strong>
+              <button type="button" id="btn-back-video" class="icon-btn" aria-label="返回此视频" data-tooltip="返回此视频">
+                <svg class="ico"><use href="#i-link"/></svg>
+              </button>
+            </div>
+
+            <div class="media-mode-row">
+              <div class="mode-seg" role="group" aria-label="播放模式">
+                <button type="button" class="ctx-action" id="btn-interpret" title="边看边出中文，按声音约 5 秒一切。">
+                  <svg class="ico"><use href="#i-lang"/></svg>同声传译
+                </button>
+                <button type="button" class="ctx-action" id="btn-compact-player" title="只听拼接好的中文配音（无缝连续播放，像听播客一样）">
+                  <svg class="ico"><use href="#i-headphone"/></svg>纯享音频
+                </button>
+              </div>
+              <button type="button" class="ctx-action hidden" id="btn-original-audio" title="开启或关闭原视频声音">
+                <svg class="ico"><use href="#i-mute"/></svg>原音：关
+              </button>
+            </div>
+
+            <div class="compact-player-bar hidden" id="compact-player-bar">
+              <div class="cp-header">
+                <span class="cp-title">纯享中文音频</span>
+                <span class="cp-time" id="cp-time">00:00 / 00:00</span>
+                <button type="button" class="cp-rate-btn" id="cp-rate-btn" title="切换播放倍速">1.0x</button>
+                <button type="button" class="cp-icon-btn" id="cp-regen-btn" title="清除该视频配音缓存并重新生成">🔄</button>
+                <button type="button" class="cp-icon-btn" id="cp-download-btn" title="下载完整中文配音 (WAV)">⬇</button>
+                <button type="button" class="cp-icon-btn" id="cp-close-btn" title="关闭纯享播放器">×</button>
+              </div>
+              <div class="cp-controls">
+                <button type="button" class="cp-play-btn" id="cp-play-btn" title="播放 / 暂停">▶</button>
+                <input type="range" class="cp-slider" id="cp-slider" aria-label="纯享音频进度" min="0" max="1000" value="0" step="1" />
+              </div>
+              <div id="cp-generation-status" role="status"></div>
+              <div id="cp-caption" class="hidden" aria-live="off"><div id="cp-zh"></div><div id="cp-src"></div></div>
+            </div>
+
+            <div id="media-tools" class="media-tools">
+              <div class="si-live hidden" id="si-live">
+                <div class="si-meta">
+                  <span class="media-tiny">当前译文</span>
+                  <button class="secondary hidden" id="btn-si-edit" type="button">修改本句配音</button>
+                </div>
+                <div class="si-zh" id="si-zh"></div>
+                <div class="si-src" id="si-src"></div>
+              </div>
+              <div class="media-tool-row" id="ctx-actions">
+                <button type="button" class="ctx-action" id="btn-generate-full" title="完整生成整段纯享音频，无需保持播放，完成后可下载 WAV">完整生成</button>
+                <button type="button" class="ctx-action" id="btn-download-audio" title="下载完整中文配音">下载音频</button>
+                <button type="button" class="ctx-action hidden" id="btn-play-archive" title="画面时间轴同步配音（与视频进度对齐）">对齐配音</button>
+                <button type="button" class="ctx-action hidden" id="btn-regen-dub" title="清除该视频的历史配音与文稿缓存，重新生成">重新配音</button>
+                <button type="button" class="ctx-action" id="btn-clear-dub-cache" title="只清除当前视频的翻译、配音和完整音频缓存">清空本视频缓存</button>
+                <button type="button" class="ctx-action hidden" id="btn-video-switch" title="页面里有多个视频时，切换要同传的那一个">画面</button>
+              </div>
+            </div>
+
+            <p class="media-tiny" id="media-note" role="status"></p>
+            <p class="media-tiny" id="media-progress" hidden></p>
+
+            <button type="button" id="btn-tasks-toggle" class="tasks-toggle" aria-expanded="true" aria-controls="media-tasks">
+              视频任务 <span id="task-count">0</span>
+              <svg class="ico tiny"><use href="#i-chevron"/></svg>
+            </button>
+            <div id="media-tasks" class="media-tasks">
+              <div class="task-heading">
+                <span id="media-task-heading">没有后台任务</span>
+                <button type="button" id="btn-add-video" class="link-btn" title="从已打开的视频标签添加后台任务">
+                  <svg class="ico tiny"><use href="#i-plus"/></svg>添加视频
+                </button>
+              </div>
+              <div class="ctx-bg-tasks hidden" id="ctx-bg-tasks"></div>
+              <div id="media-task-picker" class="task-picker hidden">
+                <strong>从已打开的标签页添加</strong>
+                <div id="media-task-picker-list"></div>
+                <span class="media-tiny">后台准备需源视频保持打开。</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="interpret-footer">
+          <div class="model-line" id="model-line">
+            <select id="text-model-pick" class="model-pick hidden" aria-label="翻译模型"></select>
+            <span id="model-line-meta">未配置翻译模型 · 先到设置添加服务商</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-settings" class="settings hidden">
+        <div class="settings-heading">
+          <div class="panel-head">
+            <h2>设置</h2>
+            <button class="secondary link" type="button" id="btn-back">← 返回同传</button>
+          </div>
+          <p class="subtitle">配置翻译模型、语音转写（ASR）与中文配音（TTS）。</p>
+          <div class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button type="button" id="settings-tab-basic" role="tab" aria-selected="true" aria-controls="settings-basic" data-settings-tab="basic">核心配置</button>
+            <button type="button" id="settings-tab-advanced" role="tab" aria-selected="false" aria-controls="settings-advanced" tabindex="-1" data-settings-tab="advanced">高级配置</button>
+          </div>
+        </div>
+
+        <div class="settings-scroll" id="settings-scroll">
+          <div id="settings-basic" role="tabpanel" aria-labelledby="settings-tab-basic">
+            <h3 class="section-label">翻译模型连接 <span class="badge" id="settings-model-state">未配置</span></h3>
+            <div class="card settings-basic-card" id="block-text">
+              <div class="model-top">
+                <div class="model-icon" aria-hidden="true">✳</div>
+                <div class="model-info">
+                  <strong id="settings-provider-name">我的模型服务</strong>
+                  <small id="settings-provider-type">OpenAI 兼容服务</small>
+                </div>
+                <button class="compact secondary edit-model" id="btn-toggle-provider-manager" type="button" aria-expanded="false">管理</button>
+              </div>
+              <label class="field">当前翻译模型
+                <select id="settings-text-model" aria-label="当前翻译模型"></select>
+              </label>
+              <details class="plain-detail" id="settings-provider-manager">
+                <summary>管理服务商与模型</summary>
+                <div id="text-providers" style="margin-top:10px"></div>
+              </details>
+            </div>
+
+            <h3 class="section-label">语音与配音</h3>
+            <details class="accordion settings-group" id="settings-group-audio" open>
+              <summary>
+                <span class="group-icon">
+                  <svg class="ico"><use href="#i-audio"/></svg>
+                </span>
+                <span class="group-text">
+                  <strong>语音转写与中文配音</strong>
+                  <small>ASR 识别 · TTS 配音 · 参考音色克隆</small>
+                </span>
+                <span class="state settings-state" id="settings-state-audio">未配置</span>
+                <span class="chev">›</span>
+              </summary>
+              <div class="inner">
+                <div class="block" id="block-asr">
+                  <h4>语音转写（ASR）</h4>
+                  <p>无字幕视频转写和同声传译时使用。</p>
+                  <details class="plain-detail"><summary>使用说明</summary><p class="lead">同声传译需要。自建服务选预设「自建 /v1/transcribe」，<code>POST {host}/v1/transcribe</code>；也可填 Groq / OpenAI 的 <code>/audio/transcriptions</code>。扩展不内置 Whisper。详见仓库 <code>docs/advanced-asr-tts.md</code>。</p></details>
+                </div>
+                <div class="divider"></div>
+                <div class="block" id="block-tts">
+                  <h4>中文配音（TTS）</h4>
+                  <p>为译文生成中文配音；不配置也可显示中文字幕。</p>
+                  <details class="plain-detail"><summary>使用说明</summary><p class="lead">Index-TTS 2.5 Gradio：<code>/gen_single</code>，用参考 wav 克隆同一把声音。不配时「同声传译」仍出中文字幕。参考音可上传或从当前视频截取；同传时关掉原片声音，只播中文配音。</p></details>
+                </div>
+              </div>
+            </details>
+
+            <h3 class="section-label">外观与字体</h3>
+            <div class="card settings-basic-card" id="block-answer">
+              <label class="field">字体大小
+                <select id="ui-font">
+                  <option value="md">默认</option>
+                  <option value="lg">较大</option>
+                  <option value="xl">更大</option>
+                </select>
+              </label>
+              <div class="field" style="margin-bottom:0">界面主题
+                <div class="themes theme-picker" role="group" aria-label="界面主题">
+                  <button type="button" class="theme theme-option" data-ui-theme="default" style="--swatch:linear-gradient(90deg,#f7f6f2 60%,#c45c26 60%)" aria-pressed="true"><span class="theme-colors" aria-hidden="true"><i></i></span><strong>默认</strong><small>原始简洁外观</small></button>
+                  <button type="button" class="theme theme-option" data-ui-theme="cyber" style="--swatch:linear-gradient(90deg,#100c25 60%,#b47bff 60%)" aria-pressed="false"><span class="theme-colors" aria-hidden="true"><i></i></span><strong>赛博</strong><small>紫蓝霓虹 · 故障边框</small></button>
+                  <button type="button" class="theme theme-option" data-ui-theme="terminal" style="--swatch:linear-gradient(90deg,#141413 60%,#f3a66a 60%)" aria-pressed="false"><span class="theme-colors" aria-hidden="true"><i></i></span><strong>终端</strong><small>炭黑控制台 · 橙色提示</small></button>
+                  <button type="button" class="theme theme-option" data-ui-theme="warm" style="--swatch:linear-gradient(90deg,#f4ecdf 60%,#9b5638 60%)" aria-pressed="false"><span class="theme-colors" aria-hidden="true"><i></i></span><strong>暖纸</strong><small>米杏纸色 · 宋体正文</small></button>
+                  <button type="button" class="theme theme-option" data-ui-theme="mint" style="--swatch:linear-gradient(90deg,#f5f7df 60%,#687e24 60%)" aria-pressed="false"><span class="theme-colors" aria-hidden="true"><i></i></span><strong>青柠</strong><small>奶油黄绿 · 清新圆角</small></button>
+                </div>
+              </div>
+              <div class="row" style="margin-top:6px">
+                <p class="hint" style="margin:0">精细配色在「高级配置 → 自定义外观」。</p>
+                <button type="button" class="settings-text-button" data-settings-link="settings-group-colors">自定义配色 →</button>
+              </div>
+              <p class="status" id="theme-status" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+
+          <div id="settings-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" hidden>
+            <div class="group-label">本机媒体服务</div>
+            <details class="accordion settings-group" id="settings-group-native" open>
+              <summary>
+                <span class="group-icon">
+                  <svg class="ico"><use href="#i-terminal"/></svg>
+                </span>
+                <span class="group-text">
+                  <strong>本机媒体辅助服务（Media Helper）</strong>
+                  <small>自动拉起独立音轨下载与声音分析服务（端口 18789）</small>
+                </span>
+                <span class="state settings-state" id="settings-state-native">本机服务</span>
+                <span class="chev">›</span>
+              </summary>
+              <div class="inner">
+                <div id="block-native-host">
+                  <label class="check">
+                    <input type="checkbox" id="native-shell" />
+                    允许通过 Native Host 自动拉起本机媒体服务（<code>tools/media_helper.py</code>）
+                  </label>
+                  <p class="hint">与 PageLens 共用 <code>127.0.0.1:18789</code> 媒体服务及 <code>com.pagelens.host</code>，两个插件并存运行零冲突。</p>
+                  <p class="hint" id="native-host-id" style="margin-top:6px"></p>
+                  <div class="row-btns" style="margin-top:6px">
+                    <button class="compact secondary" type="button" id="btn-native-copy-id">复制扩展 ID</button>
+                    <button class="compact secondary" type="button" id="btn-native-copy-install">复制安装命令</button>
+                    <button class="compact secondary" type="button" id="btn-native-test">测试 host</button>
+                    <span class="status" id="native-host-status"></span>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div class="group-label">个性化与诊断</div>
+            <details class="accordion settings-group" id="settings-group-colors">
+              <summary>
+                <span class="group-icon">
+                  <svg class="ico"><use href="#i-palette"/></svg>
+                </span>
+                <span class="group-text">
+                  <strong>自定义外观</strong>
+                  <small>基础配色 · 错误提示配色</small>
+                </span>
+                <span class="state settings-state" id="settings-state-colors">默认</span>
+                <span class="chev">›</span>
+              </summary>
+              <div class="inner">
+                <div class="theme-editor" id="block-custom-appearance">
+                  <h4>当前主题的配色</h4>
+                  <p class="hint">4 个基础色，其他层次自动搭配。每套主题单独保留配色。</p>
+                  <div class="theme-color-grid">
+                    <div class="theme-color-field"><label for="theme-color-surface">背景色</label><div><input id="theme-color-surface" type="color" data-theme-color="surface" aria-label="背景色" /><input type="text" data-theme-color="surface" aria-label="背景色十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                    <div class="theme-color-field"><label for="theme-color-ink">正文色</label><div><input id="theme-color-ink" type="color" data-theme-color="ink" aria-label="正文色" /><input type="text" data-theme-color="ink" aria-label="正文色十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                    <div class="theme-color-field"><label for="theme-color-accent">主题主色</label><div><input id="theme-color-accent" type="color" data-theme-color="accent" aria-label="主题主色" /><input type="text" data-theme-color="accent" aria-label="主题主色十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                    <div class="theme-color-field"><label for="theme-color-teal">辅助色</label><div><input id="theme-color-teal" type="color" data-theme-color="teal" aria-label="辅助色" /><input type="text" data-theme-color="teal" aria-label="辅助色十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                  </div>
+                  <div class="divider"></div>
+                  <h4>错误框配色</h4>
+                  <p class="hint">用于错误提示。</p>
+                  <div class="theme-color-grid">
+                    <div class="theme-color-field"><label for="theme-color-danger-bg">错误背景</label><div><input id="theme-color-danger-bg" type="color" data-theme-color="danger-bg" aria-label="错误背景" /><input type="text" data-theme-color="danger-bg" aria-label="错误背景十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                    <div class="theme-color-field"><label for="theme-color-danger">错误文字</label><div><input id="theme-color-danger" type="color" data-theme-color="danger" aria-label="错误文字" /><input type="text" data-theme-color="danger" aria-label="错误文字十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                    <div class="theme-color-field"><label for="theme-color-danger-line">错误边框</label><div><input id="theme-color-danger-line" type="color" data-theme-color="danger-line" aria-label="错误边框" /><input type="text" data-theme-color="danger-line" aria-label="错误边框十六进制值" spellcheck="false" maxlength="7" pattern="#[0-9a-fA-F]{6}" /></div></div>
+                  </div>
+                  <p id="theme-editor-status" class="status" role="status"></p><p id="theme-contrast" class="lead" role="status"></p>
+                  <button id="btn-theme-reset" class="compact secondary" type="button" style="margin-top:8px">重置当前主题配色</button>
+                </div>
+              </div>
+            </details>
+
+            <details class="accordion settings-group" id="settings-group-trace">
+              <summary>
+                <span class="group-icon">
+                  <svg class="ico"><use href="#i-activity"/></svg>
+                </span>
+                <span class="group-text">
+                  <strong>运行追踪</strong>
+                  <small>Langfuse · 调用、耗时与用量</small>
+                </span>
+                <span class="state settings-state" id="settings-state-trace">未启用</span>
+                <span class="chev">›</span>
+              </summary>
+              <div class="inner">
+                <div id="block-langfuse">
+                  <label class="check">
+                    <input type="checkbox" id="langfuse-enabled" />
+                    启用 Langfuse 追踪
+                  </label>
+                  <p class="hint">启用后，调用诊断会发送至你配置的服务。</p>
+                  <div id="langfuse-fields" style="margin-top:8px">
+                    <label class="field">Host 地址
+                      <input id="langfuse-url" type="text" spellcheck="false" placeholder="http://localhost:3000" />
+                    </label>
+                    <label class="field">Public Key
+                      <input id="langfuse-pk" type="text" spellcheck="false" placeholder="pk-lf-…" />
+                    </label>
+                    <label class="field">Secret Key
+                      <input id="langfuse-sk" type="password" spellcheck="false" placeholder="sk-lf-…" />
+                    </label>
+                    <label class="field">环境标识
+                      <input id="langfuse-env" type="text" spellcheck="false" placeholder="development" />
+                    </label>
+                    <div class="row" style="margin-top:8px">
+                      <button type="button" class="compact secondary" id="btn-langfuse-test">测试连接</button>
+                      <span class="status" id="langfuse-status" role="status"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="settings-footer">
+          <div>
+            <small>密钥仅保存在本机</small>
+            <span class="status" id="save-status" role="status" aria-live="polite"></span>
+          </div>
+          <button class="primary save" type="button" id="btn-save">保存设置</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="tooltip.js"></script>
+  <script type="module" src="permission-prompt.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

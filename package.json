@@ -1,0 +1,14 @@
+{
+  "name": "pagelens-interpret",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "test:quick": "node scripts/run-tests.mjs --quick",
+    "test:interpret": "node scripts/run-tests.mjs --interpret",
+    "test:interpret:live": "node extension/tools/test_interpret_functional.mjs --live",
+    "eval:interpret": "node extension/tools/eval_interpret_quality.mjs"
+  }
+}
