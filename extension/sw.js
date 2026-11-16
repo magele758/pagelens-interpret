@@ -1,4 +1,3 @@
-import { installDubDownloads } from "./lib/dub-downloads.js";
 import { handleAudioMessage } from "./lib/tab-audio-sw.js";
 import { applyOptionalLocalSettings, normalizeSettings } from "./lib/storage.js";
 import { createInterpretRouter } from "./lib/interpret-host-sw.js";
@@ -6,7 +5,6 @@ import { installInterpretSync } from "./lib/interpret-sync.js";
 
 applyOptionalLocalSettings().catch(() => {});
 createInterpretRouter().install();
-installDubDownloads();
 
 const interpretSync = installInterpretSync({ role: "interpret", normalizeSettings });
 setTimeout(() => {

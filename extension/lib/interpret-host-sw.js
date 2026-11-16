@@ -16,6 +16,22 @@ import { INTERPRET_CMD, INTERPRET_EVENT, INTERPRET_HOST, INTERPRET_NATIVE, INTER
 
 const errorText = err => err?.message || String(err || "未知错误");
 
+export const LEGACY_DUB_RETRY_ALARM = "pl.dub.save-retry";
+export const LEGACY_DUB_FILE_PREFIX = "dub-file:";
+
+/** Clears leftover background dub auto-download alarms and tracking keys from older builds. */
+export async function clearLegacyDubDownloads(chromeApi = globalThis.chrome) {
+  try {
+    await chromeApi?.alarms?.clear?.(LEGACY_DUB_RETRY_ALARM);
+  } catch { /* ignore */ }
+  try {
+    if (typeof chromeApi?.storage?.local?.getKeys !== "function") return;
+    const keys = await chromeApi.storage.local.getKeys();
+    const stale = (keys || []).filter(k => String(k).startsWith(LEGACY_DUB_FILE_PREFIX));
+    if (stale.length) await chromeApi.storage.local.remove(stale);
+  } catch { /* ignore */ }
+}
+
 export function createInterpretRouter({
   chromeApi = globalThis.chrome,
   doc = offscreenDoc,
@@ -148,9 +164,15 @@ export function createInterpretRouter({
     await doc.withDocument(() => forward({ op: "queueResume" }));
   }
 
+  function startup() {
+    void clearLegacyDubDownloads(chromeApi);
+    void resumePending();
+  }
+
   function install() {
-    chromeApi.runtime.onStartup?.addListener(() => { void resumePending(); });
-    chromeApi.runtime.onInstalled?.addListener(() => { void resumePending(); });
+    void clearLegacyDubDownloads(chromeApi);
+    chromeApi.runtime.onStartup?.addListener(startup);
+    chromeApi.runtime.onInstalled?.addListener(startup);
     chromeApi.alarms?.onAlarm.addListener(alarm => {
       if (alarm.name === "pl.queue.watch") void resumePending();
     });

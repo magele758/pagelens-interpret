@@ -54,7 +54,7 @@ export function createOffscreenDoc({ chromeApi, sleep = wait } = {}) {
         try {
           await api().offscreen.createDocument({
             url: AUDIO_PAGE,
-            reasons: ["USER_MEDIA", "AUDIO_PLAYBACK", "BLOBS"],
+            reasons: ["USER_MEDIA", "AUDIO_PLAYBACK"],
             justification: "录制标签声音用于转写；在后台调度同声传译并播放配音",
           });
           return;

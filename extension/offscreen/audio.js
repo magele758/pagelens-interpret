@@ -1,8 +1,6 @@
-import { loadFullMediaArchive } from "../lib/audio-composer.js";
 import { captureWithRecorder, getTabStream, playThrough } from "../lib/tab-audio-record.js";
 import { createInterpretHost } from "../lib/interpret-host.js";
 
-const downloadUrls = new Set();
 let session = null;
 
 async function start(streamId) {
@@ -29,21 +27,6 @@ async function stop() {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === "pl.dub.file") {
-    loadFullMediaArchive(msg.id).then(archive => {
-      const audio = archive?.compactAudioBlob || archive?.audioBlob;
-      if (!audio || archive.createdAt !== msg.version) return sendResponse({ ok: true });
-      const url = URL.createObjectURL(audio);
-      downloadUrls.add(url);
-      sendResponse({ ok: true, url, title: archive.title });
-    }).catch(err => sendResponse({ ok: false, error: err.message }));
-    return true;
-  }
-  if (msg?.type === "pl.dub.file.release") {
-    if (downloadUrls.delete(msg.url)) URL.revokeObjectURL(msg.url);
-    sendResponse({ ok: true });
-    return false;
-  }
   if (msg?.type === "pl.offscreen.start") {
     start(msg.streamId)
       .then(() => sendResponse({ ok: true }))
@@ -59,4 +42,4 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return false;
 });
 
-createInterpretHost({ isBusy: () => Boolean(session) || downloadUrls.size > 0 });
+createInterpretHost({ isBusy: () => Boolean(session) });
