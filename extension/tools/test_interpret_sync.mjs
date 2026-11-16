@@ -92,8 +92,8 @@ test("initial sync picks PageLens real settings even when PageLens 同传 only h
   const interpret = {
     text: { baseUrl: "", model: "", apiKey: "", summaryInputTokens: 200000 },
     textProviders: [],
-    asr: { preset: "v1-transcribe", baseUrl: "http://100.97.225.91:8002" },
-    tts: { preset: "index-tts", baseUrl: "http://100.97.225.91:7860", lang: "ZH" },
+    asr: { preset: "v1-transcribe", baseUrl: "http://127.0.0.1:8002" },
+    tts: { preset: "index-tts", baseUrl: "http://127.0.0.1:7860", lang: "ZH" },
   };
   assert.equal(
     chooseSettingsSyncAction({ role: "interpret", settings: interpret, updatedAt: 0 }, { role: "pagelens", settings: pagelens, updatedAt: 0 }),
@@ -139,7 +139,7 @@ test("bidirectional sync migrates PageLens settings & data and syncs changes bac
   const interpretChrome = bus.createChrome(INTERPRET_EXTENSION_ID, {
     settings: {
       text: { baseUrl: "", model: "", apiKey: "" },
-      asr: { preset: "v1-transcribe", baseUrl: "http://100.97.225.91:8002" },
+      asr: { preset: "v1-transcribe", baseUrl: "http://127.0.0.1:8002" },
       tts: { preset: "off", baseUrl: "" },
       uiTheme: "default",
     },
