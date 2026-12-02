@@ -363,7 +363,38 @@ export async function synthesizeTts(tts, text, { signal, lang, durationFactor, r
   const temporary = referenceBlob != null;
   const ref = temporary ? { name: "segment-ref.wav", type: referenceBlob?.type } : await getTtsRef();
   const blob = temporary ? referenceBlob : refToBlob(ref);
-  if (!blob) throw new Error("还没有参考音色。到设置上传一段 3–10 秒的 wav。");
+  // 没传参考音色时仍提交。服务端会改挂训练好的 LoRA，不再在插件里拦住。
+  if (!blob) {
+    const emotionFile = emotionBlob
+      ? asFileData(await gradioUpload(origin, emotionBlob, "emotion-ref.wav", signal), "emotion-ref.wav", emotionBlob.type)
+      : null;
+    const call = await fetch(`${origin}/gradio_api/call/gen_single`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        data: buildGenSingleData({
+          promptFile: null,
+          text: line,
+          lang: lang || tts.lang || "ZH",
+          durationFactor: durationFactor ?? tts.durationFactor ?? 1,
+          emotionFile,
+        }),
+      }),
+      signal,
+    });
+    if (!call.ok) throw new Error(`提交配音失败：${await readError(call)}`);
+    const queued = await call.json();
+    const eventId = queued.event_id || queued.eventId;
+    if (!eventId) throw new Error("配音队列没有返回 event_id。");
+    const result = await waitGradioCall(origin, "gen_single", eventId, signal);
+    const file = unwrapFile(result);
+    const abs = resolveGradioFileUrl(origin, file);
+    if (!abs) throw new Error("配音完成但没有音频地址。");
+    const audioRes = await fetch(abs, { signal });
+    if (!audioRes.ok) throw new Error(`下载合成音频失败：${await readError(audioRes)}`);
+    const audioBlob = await audioRes.blob();
+    return { blob: audioBlob, mime: audioBlob.type || "audio/wav" };
+  }
   const filename = ref.name || "ref.wav";
   const cacheKey = promptCacheKey(ref);
   let promptFile =
