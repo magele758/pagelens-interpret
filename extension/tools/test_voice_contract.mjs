@@ -140,4 +140,62 @@ async function capture({ subtitles, duration, labelAt, analyze, preparationMode 
   assert(!hiss.ok, '6. near-silence is not amplified into a voice');
 }
 
+// Configured voice fallback when every video slice is silence.
+{
+  const subtitles = [
+    { id: 'sub:0', start: 0, end: 4, src: 'First silent line in the video.' },
+    { id: 'sub:1', start: 4, end: 8, src: 'Second silent line in the video.' },
+  ];
+  const requests = await capture({ subtitles, duration: 8, count: 2, configured: 'CONFIGURED',
+    analyze: () => new Promise(() => {}), labelAt: () => 'SILENCE' });
+  assert.deepEqual(requests.map(r => r.ref), ['CONFIGURED', 'CONFIGURED'], 'fallback uses configured voice when video has only silence');
+  assert.deepEqual(requests.map(r => r.emo), [null, null], 'silent slices omit emotion reference');
+}
+
+// A diarized speaker whose slice is silence falls back to configured voice without borrowing another speaker.
+{
+  const spans = [['A', 0, 4], ['B', 4, 8]].map(([speaker, start, end]) => ({ speaker, start, end, kind: 'speech' }));
+  const subtitles = spans.map((s, i) => ({ id: `sub:${i}`, start: s.start, end: s.end, src: `Speaker ${s.speaker} line here.` }));
+  const requests = await capture({ subtitles, duration: 8, count: 2, preparationMode: 'full', configured: 'CONFIGURED',
+    analyze: async () => ({ duration: 8, spans }), labelAt: t => (t < 4 ? 'A' : 'SILENCE') });
+  assert.deepEqual(requests.map(r => r.ref), ['A', 'CONFIGURED'], 'healthy speaker keeps own timbre; silent speaker falls back to configured voice');
+  assert.deepEqual(requests.map(r => r.emo), ['A', null], 'only audible speaker line sends emotion reference');
+}
+
+// Sub-second cues preserve the shared timbre while omitting emotion extraction (< 1s).
+{
+  const subtitles = [
+    { id: 'sub:0', start: 0, end: 4, src: 'We begin with a full sentence here.' },
+    { id: 'sub:1', start: 4, end: 4.6, src: 'Yes.' },
+  ];
+  const requests = await capture({ subtitles, duration: 5, count: 2, analyze: () => new Promise(() => {}),
+    labelAt: t => (t < 4 ? 'SHARED' : 'SHORT') });
+  assert.deepEqual(requests.map(r => r.ref), ['SHARED', 'SHARED'], 'sub-second cue reuses shared timbre instead of resampling itself');
+  assert.deepEqual(requests.map(r => r.emo), ['SHARED', null], 'sub-second cue omits emotion reference despite audible audio');
+}
+
+// Wire format fallback defaults and voiceSample empty/sub-threshold/clipping boundaries.
+{
+  const explicitNull = buildGenSingleData({ promptFile: { path: 'voice' }, text: '你好', lang: 'XX', durationFactor: 0, emotionFile: null });
+  assert.equal(explicitNull[0], TTS_EMO_SAME_AS_REF);
+  assert.equal(explicitNull[3], 'ZH');
+  assert.equal(explicitNull[4], null);
+  assert.equal(explicitNull[5], 0.65);
+  assert.equal(explicitNull[17], 1);
+  const sr = 16000;
+  const empty = voiceSample(new Float32Array(0), sr);
+  assert.equal(empty.ok, false);
+  assert.equal(empty.reason, 'empty_audio');
+  assert.equal(empty.samples, null);
+  const subThreshold = voiceSample(Float32Array.from({ length: sr * 4 }, (_, i) => 0.015 * Math.sin(i / 7) * (Math.floor(i / 1600) % 2)), sr);
+  assert.equal(subThreshold.ok, false);
+  assert.equal(subThreshold.gain, 1);
+  assert.equal(subThreshold.reason, 'too_quiet');
+  assert.equal(subThreshold.samples, null);
+  const clipped = voiceSample(Float32Array.from({ length: sr * 2 }, (_, i) => (i % 2 === 0 ? 1 : -1)), sr);
+  assert.equal(clipped.ok, false);
+  assert.equal(clipped.reason, 'distorted_clipping');
+  assert.equal(clipped.samples, null);
+}
+
 console.log('PASS voice contract: never reference-less, per-speaker timbre, shared unlabeled voice, speech-dense sample, per-line emotion, single upload, quiet-speech sample');

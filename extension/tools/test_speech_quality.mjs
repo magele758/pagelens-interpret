@@ -57,5 +57,50 @@ assert.equal(isWeakSpeechText('嗯'), true);
 assert.equal(isWeakSpeechText('好的'), false);
 assert.equal(isWeakSpeechText('a', 5), true);
 assert.equal(isWeakSpeechText('hello there', 5), false);
+
+// Deterministic empty/whitespace, NFKC, threshold, and normalization edge cases
+for (const blank of [null, undefined, '   \t\n  ', '...？！—']) {
+  assert.equal(hasRunawayRepetition(blank), false);
+  assert.equal(isWeakSpeechText(blank), true);
+}
+assert.equal(hasRunawayRepetition('A. a! A? a, A'), true, '5 interleaved single-char repeats');
+assert.equal(hasRunawayRepetition('A. a! A? a'), false, '4 interleaved single-char repeats');
+assert.equal(hasRunawayRepetition('AＡaａA'), true, 'NFKC mixed ASCII and full-width runaway repeats');
+assert.equal(hasRunawayRepetition('AＡaａ'), false, 'NFKC mixed ASCII and full-width below 5-repeat threshold');
+
+for (const blank of ['', '   \t\n  ', null, undefined]) {
+  assert.equal(isWhisperHallucination(blank), false);
+}
+assert.equal(
+  isWhisperHallucination(`感谢收看${' \t\n '.repeat(12)}请指教`),
+  true,
+  'collapsed whitespace brings watermark below length threshold',
+);
+assert.equal(
+  isWhisperHallucination('ＳＵＢＴＩＴＬＥＳ\u3000ｂｙ\u3000ｔｅａｍ'),
+  true,
+  'NFKC full-width English watermark normalized',
+);
+assert.equal(
+  isWhisperHallucination('alpha   beta\t\nalpha beta'),
+  true,
+  'internal whitespace normalized before duplicate phrase match',
+);
+
+assert.equal(isWeakSpeechText('  好，的！ ', 0), false, 'punctuation and spaces stripped before length check');
+assert.equal(isWeakSpeechText('  嗯...！ ', 0), true, 'single char surrounded by punctuation remains weak');
+assert.equal(isWeakSpeechText('好的', 3.4), false, '2 chars below 3.5s threshold');
+assert.equal(isWeakSpeechText('好的', 3.5), true, '2 chars at 3.5s threshold');
+assert.equal(isWeakSpeechText('好不好', 3.5), false, '3 chars at 3.5s threshold');
+
+assert.equal(cleanTranslation('   \t\n  ', '  [0:05] 保留正文  '), '保留正文', 'whitespace raw falls back to normalized source');
+assert.equal(cleanTranslation('<think>draft</think>   ', '  你好 世界  '), '你好 世界', 'think-only raw falls back cleanly');
+assert.equal(cleanTranslation('译文：   ', '原句'), '原句', 'prefix-only raw falls back to source');
+assert.equal(cleanTranslation('「」', '原句'), '原句', 'quotes-only raw falls back to source');
+assert.equal(cleanTranslation('   ', ' \t\n '), '', 'blank raw and blank fallback yield empty string');
+const requestsBeforeBlank = requests;
+assert.equal(await translateToZh(model, '   \t\n  '), '', 'whitespace input skips translation');
+assert.equal(await translateToZh(model, '[0:05]   '), '', 'clock-only input skips translation');
+assert.equal(requests, requestsBeforeBlank, 'blank or clock-only input makes no LLM request');
 console.log('PASS repetition & whisper hallucination guard: reported example, volunteer/credits, duration collapse, normal discourse');
 

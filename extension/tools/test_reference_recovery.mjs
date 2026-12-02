@@ -20,6 +20,9 @@ for(const text of ['[laughter]','（叹气）','【微笑】','(audience applaus
 assert.equal(stripSubtitleDirections('Hello [laughter] there (sighs).'),'Hello there .');
 assert.equal(stripSubtitleDirections('She sighed (not because of the music).'),'She sighed (not because of the music).');
 assert.equal(stripSubtitleDirections('她微笑着说（这是真的）。'),'她微笑着说（这是真的）。');
+for(const text of ['',null,undefined,'   \t\n  ','>> ♪ ♫ >>','[  softly laughs...  ]','（ 观众掌声！ ）','Translator: Jane Doe Reviewer: John Smith'])assert.equal(stripSubtitleDirections(text),'');
+assert.equal(stripSubtitleDirections('>>  Hello   \t  world  ♪'),'Hello world');
+assert.equal(stripSubtitleDirections('翻译人员：张三 校对：李四 正文开始'),'正文开始');
 const settings={text:{baseUrl:'https://text.test',model:'m'},asr:{baseUrl:'https://asr.test',model:'m'},tts:{baseUrl:'https://tts.test',preparationMode:'full'}};
 const noCache={cacheGet:async()=>null,cacheSet:async()=>true};
 const chat=async(_,{messages})=>{const p=JSON.parse(messages[1].content);return p.current?JSON.stringify({lines:p.current.map(c=>({ids:[c.id],zh:'（微笑）'+c.src}))}):'context';};

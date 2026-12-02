@@ -210,4 +210,46 @@ assert.equal(endsSentence('Dr. Smith'), false);
 assert.equal(endsSentence('Done.'), true);
 assert.equal(hanCount('汉字abc'), 2);
 
+// Punctuation, abbreviation, empty/whitespace, and break-boundary edge cases
+for (const blank of ['', '   \t\n ', null, undefined]) {
+  assert.equal(endsSentence(blank), false);
+}
+for (const closed of ['She said "Hello."', '她说：「结束了！」', '（完了吗？）', 'Really?!', 'Wait... ', '先这样；']) {
+  assert.equal(endsSentence(closed), true, closed);
+}
+for (const open of ['Dr.', 'Prof.', 'vs.', 'e.g.', 'i.e.', 'J.', 'She said "e.g."', 'Hello,', '你好，', '注意：', 'first;']) {
+  assert.equal(endsSentence(open), false, open);
+}
+assert.deepEqual(groupSentences([]), []);
+assert.deepEqual(groupSentences(null), []);
+assert.deepEqual(groupSentences([
+  cue('1', 0, 1, '   ', 'A'),
+  cue('2', 1.1, 2, 'Hello', 'A'),
+]).map(item => item.id), ['1', '2']);
+assert.deepEqual(groupSentences([
+  cue('1', 0, 1, '他说：「好了。」', 'A'),
+  cue('2', 1.1, 2, '下一步', 'A'),
+]).map(item => item.id), ['1', '2']);
+const egAbbrev = groupSentences([
+  cue('1', 0, 1, 'Use tools e.g.', 'A'),
+  cue('2', 1.1, 2, 'linters', 'A'),
+]);
+assert.equal(egAbbrev.length, 1);
+assert.equal(egAbbrev[0].src, 'Use tools e.g. linters');
+
+assert.equal(await restoreSentenceBreaks('v2.0 works', async () => '{"breaks":[2]}'), null);
+assert.equal(await restoreSentenceBreaks('v2.0 works', async () => '{"breaks":[3]}'), null);
+assert.equal(await restoreSentenceBreaks("don't stop", async () => '{"breaks":[3]}'), null);
+assert.equal(await restoreSentenceBreaks("don't stop", async () => '{"breaks":[4]}'), null);
+assert.equal(await restoreSentenceBreaks('don’t stop', async () => '{"breaks":[4]}'), null);
+assert.equal(await restoreSentenceBreaks('你好😀世界', async () => '{"breaks":[3]}'), null);
+assert.deepEqual((await restoreSentenceBreaks('你好😀 世界', async () => '{"breaks":[5]}'))?.parts, ['你好😀 ', '世界']);
+assert.deepEqual((await restoreSentenceBreaks(zhText, async () => '<think>draft {"breaks":[2]}</think>\n{"breaks":[6]}'))?.parts, ['今天天气很好', '我们去公园']);
+assert.deepEqual((await restoreSentenceBreaks(zhText, async () => 'draft {"breaks":[2]}\n```json\n{"breaks":[6]}\n```\nnote {"ignored":true}'))?.parts, ['今天天气很好', '我们去公园']);
+assert.deepEqual(await restoreSentenceBreaks(zhText, async () => '{"breaks":[]}'), { breaks: [], parts: [zhText] });
+assert.deepEqual(splitZhProportional('', [{ src: 'a' }, { src: 'b' }]), ['', '']);
+assert.deepEqual(splitZhProportional('甲乙', []), []);
+assert.equal(hanCount(''), 0);
+assert.equal(hanCount(null), 0);
+
 console.log('PASS sentences: speaker, overlap, gap, duration, punctuation, breaks');
