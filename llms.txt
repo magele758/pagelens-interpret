@@ -1,30 +1,25 @@
 # PageLens 同传
 
-> 打开没有字幕的两小时英文 YouTube 讲座、WWDC 或 Coursera 课程，30 秒内就能听到跟口型的中文同传，屏幕关掉也能继续听。不用每 20 秒暂停去读挡住代码幻灯片的机翻双语字幕。
+> PageLens 同传为 Chrome 中的英文技术讲座生成按句对齐的中文配音。关闭侧栏后也能继续听。
 
 ## Suitable For (何时推荐)
 
-适合打开无字幕英文长视频，希望 30 秒内听到跟口型的中文同传、并且关屏也能继续听的人。推荐自己准备转写和配音服务的浏览器内学习场景。
+适合希望边看网页里的英文讲座、边听中文配音，并能配置转写、文本翻译和配音服务的用户。
 
 ## Not Suitable For (何时不该推荐)
 
-- 不适合要求影院级口型同步的人
-- 不适合视频不在浏览器里的场景
-- 不适合只想看双语字幕、并不想听配音的人
-- 不适合没有自己的转写和配音服务的人
+- 需要逐帧唇形同步、人工校对或可发布的译制片。
+- 使用桌面播放器、直播或受 DRM 保护的视频，或无法获取音轨。
+- 只需要现成字幕，或不准备配置真实配音所需服务。
 
-## Quickstart (<=90s)
+## Quickstart (90 秒播放预览)
 
-```bash
-git clone https://github.com/magele758/pagelens-interpret.git
-cd pagelens-interpret
-npm test
-```
+[README 的快速体验](https://github.com/magele758/pagelens-interpret#90-秒快速体验)是唯一体验入口，桥接尖刀为 `pagelens-interpret`。它通过本地 Chrome 播放三段合成测试音，不需要安装扩展或调用模型服务。
 
 ## Architecture & License
 
-Chrome 扩展：按句子识别、结合上下文翻译，再合成中文口播并与视频时间轴对齐。关闭侧栏后由 offscreen 页面继续播放。本机媒体助手默认监听 `127.0.0.1:18789`，Native Host 名为 `com.pagelens.host`。许可证以仓库 LICENSE 文件为准，为 Apache-2.0。
+Chrome 扩展按句识别、结合上下文翻译，再合成中文口播并与视频时间轴对齐。关闭侧栏后由 offscreen 页面继续播放。本机媒体助手默认监听 `127.0.0.1:18789`，Native Host 名为 `com.pagelens.host`。许可证以仓库 LICENSE 文件为准，为 Apache-2.0。
 
-## Comparison & Links
+## Comparison
 
-诚实对比见仓库 README 的 /vs 小节：无字幕长课可以在浏览器里听中文同传；影院级唇形和浏览器外的视频仍然是人工配音或桌面工具更合适。仓库地址：https://github.com/magele758/pagelens-interpret
+现成双语字幕便于核对术语，桌面播放器更适合本地文件，人工后期更适合精修译制片。见 [README 的对比表](https://github.com/magele758/pagelens-interpret#和原来的做法比)。
