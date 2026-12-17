@@ -1,6 +1,13 @@
 import { debugId, debugLog } from "./debug-log.js";
 import { formatTime } from "./prompts.js";
 import { isWhisperHallucination } from "./speech-quality.js";
+import { pinnedTermsInitialPrompt } from "./storage.js";
+
+function asrInitialPrompt(options) {
+  const explicit = String(options?.initialPrompt || options?.initial_prompt || "").trim();
+  if (explicit) return explicit;
+  return pinnedTermsInitialPrompt(options?.pinnedTerms);
+}
 
 function trimSlash(url) {
   return String(url || "").trim().replace(/\/+$/, "");
@@ -218,12 +225,13 @@ async function postTranscription(model, blob, filename, extra, signal) {
   return parseJsonResponse(response);
 }
 
-async function postV1Transcribe(model, blob, filename, signal) {
+async function postV1Transcribe(model, blob, filename, signal, initialPrompt = "") {
   const url = transcribeUrl(model);
   const form = new FormData();
   form.append("file", blob, filename);
   const lang = asrLanguageValue(model);
   if (lang) form.append("language", lang);
+  if (initialPrompt) form.append("initial_prompt", initialPrompt);
   form.append("task", "transcribe");
   form.append("vad_filter", "true");
   form.append("beam_size", String(Number(model.beamSize) || 5));
@@ -241,11 +249,18 @@ async function postV1Transcribe(model, blob, filename, signal) {
  * OpenAI `/audio/transcriptions` 或自建 `POST /v1/transcribe`。
  * @returns {Array<{start:number,end?:number,text:string}>}
  */
-async function transcribeAudioRequest(model, blob, { filename, signal, allowEmpty = false } = {}) {
+async function transcribeAudioRequest(model, blob, options = {}) {
+  const { filename, signal, allowEmpty = false } = options;
   if (!blob || !blob.size) throw new Error("没有可转写的音频。");
   const name = filename || filenameForMime(blob.type);
+  const prompt = asrInitialPrompt(options);
+  const transcriptionFields = (format) => {
+    const fields = { response_format: format, language: asrLanguageValue(model) };
+    if (prompt) fields.initial_prompt = prompt;
+    return fields;
+  };
   if (asrProtocol(model) === "v1-transcribe") {
-    const json = await postV1Transcribe(model, blob, name, signal);
+    const json = await postV1Transcribe(model, blob, name, signal, prompt);
     const segs = segmentsFromTranscription(json);
     if (segs.length || allowEmpty) return segs;
     throw new Error("转写结果是空的。");
@@ -255,7 +270,7 @@ async function transcribeAudioRequest(model, blob, { filename, signal, allowEmpt
       model,
       blob,
       name,
-      { response_format: "verbose_json", language: asrLanguageValue(model) },
+      transcriptionFields("verbose_json"),
       signal,
     );
     const segs = segmentsFromTranscription(json);
@@ -265,7 +280,7 @@ async function transcribeAudioRequest(model, blob, { filename, signal, allowEmpt
     // Format negotiation only: retrying network/auth/server failures here doubles
     // latency and hides them from the caller's bounded recovery policy.
     if (!/^(?:400|415|422)\b/.test(err?.message || '')) throw err;
-    const json = await postTranscription(model, blob, name, { response_format: "json", language: asrLanguageValue(model) }, signal);
+    const json = await postTranscription(model, blob, name, transcriptionFields("json"), signal);
     const segs = segmentsFromTranscription(json);
     if (segs.length || allowEmpty) return segs;
     throw err;

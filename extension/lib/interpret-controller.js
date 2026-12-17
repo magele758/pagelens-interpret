@@ -274,7 +274,7 @@ export class InterpretController {
         startAt: this.audioOnly ? 0 : startAt,
         openingHold,
         capture: task.currentCapture,
-        streamPlayback: false,
+        streamPlayback: !this.audioOnly && settings?.tts?.playbackMode === "stream",
         audioOnly: this.audioOnly,
         generateFull,
         getAudioPlayhead: () => (this.audioPlayheadProvider ? this.audioPlayheadProvider(tab.id) : 0),

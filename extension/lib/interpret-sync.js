@@ -14,6 +14,8 @@ export const SHARED_SETTINGS_KEYS = [
   "textRef",
   "asr",
   "tts",
+  "translation",
+  "pinnedTerms",
   "langfuse",
   "uiTheme",
   "uiThemeColors",

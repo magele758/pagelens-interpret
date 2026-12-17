@@ -2,7 +2,7 @@ import { injectVideo, sleep } from './chrome.js';
 import { openInterpretSource } from './downloaded-audio-source.js';
 import { transcribeInterpretSlice } from './interpret-asr.js';
 import { completeChat } from './openai.js';
-import { isAsrReady, isTtsReady, resolveModel } from './storage.js';
+import { isAsrReady, isTtsReady, normalizePinnedTerms, pinnedTermsInitialPrompt, resolveTranslationModel } from './storage.js';
 import { StreamingAudioPlayer } from './streaming-audio-player.js';
 import { synthesizeTts, getTtsRef } from './tts.js';
 import { linesToCaptions, stripTimeline, voiceRefFromBlob } from './interpret.js';
@@ -349,7 +349,7 @@ async function runSentenceTranslation({ cues, settings, signal, status, ask, ask
   const brief = skipBrief || windowed
     ? { read: () => String(getBrief?.() || ''), job: Promise.resolve() }
     : startBriefJob({ cues, askOnce, getBrief, setBrief, windowed });
-  const glossary = translationContext || createInterpretContext({ maxSentences: 12, maxChars: 3000 });
+  const glossary = translationContext || createInterpretContext({ maxSentences: 12, maxChars: 3000, pinnedTerms: settings?.pinnedTerms });
   if (!translationContext) for (const line of priorLines || []) glossary.commit(line.src, line.zh, line.terms || []);
   const publish = async incoming => {
     for (const line of incoming) if (line.translationStatus !== 'failed') glossary.commit(line.src, line.zh, line.terms);
@@ -382,13 +382,15 @@ async function runSentenceTranslation({ cues, settings, signal, status, ask, ask
 export async function prepareDubPlan({ source, settings, signal, status = () => {}, recoveryStatus = status,
   transcribe = transcribeInterpretSlice, chat = completeChat, cacheGet = readDubCache, cacheSet = writeDubCache, incrementalContext, sourceOffset = 0,
   prefixCues, priorLines, deferUnfinished = false, extraLookahead, windowed = false, skipBrief = false, getBrief, setBrief, translationContext, onLines = () => {}, onMetric = () => {}, hedgeMs }) {
+  const pinnedTerms = normalizePinnedTerms(settings?.pinnedTerms);
+  const asrPrompt = pinnedTermsInitialPrompt(pinnedTerms);
   if (!windowed) status('正在分析说话人、停顿与音乐，画面保持暂停…');
   const analysis = await source.analyze();
   const spans = validateAnalysis(analysis, source.duration);
   const sourceKey = analysis.fingerprint || await dubKey({ analysis, url: source.url });
   const subtitles = source.subtitles?.map((c, n) => ({ ...c, src: stripSubtitleDirections(c.src || c.text), ...subtitleSpeaker(c, spans, n) })).filter(c => c.src);
   const useSubtitles = Boolean(source.subtitles?.length) && !subtitles.some(c => c.crossSpeaker);
-  const recognitionKey = await dubKey({ sourceKey, spans, subtitles, analysisVersion: analysis.version, asr: modelIdentity(interpretAsr(settings.asr)), version: 6 });
+  const recognitionKey = await dubKey({ sourceKey, spans, subtitles, analysisVersion: analysis.version, asr: modelIdentity(interpretAsr(settings.asr)), ...(asrPrompt ? { initialPrompt: asrPrompt } : {}), version: 6 });
   let incompleteRecognition = false;
   let cues = await cacheGet(recognitionKey);
   if (!cues) {
@@ -427,7 +429,7 @@ export async function prepareDubPlan({ source, settings, signal, status = () => 
             const slice = await source.slice(window.start, window.end - window.start);
             if (!slice) throw new Error('原音轨切片缺失');
             let missed = false;
-            segments = await transcribe(interpretAsr(settings.asr), slice, { signal, onUnrecognized: range => {
+            segments = await transcribe(interpretAsr(settings.asr), slice, { signal, ...(asrPrompt ? { initialPrompt: asrPrompt, pinnedTerms } : {}), onUnrecognized: range => {
               missed = incompleteRecognition = true;
               recoveryStatus(`无法确认 ${(sourceOffset + window.start + range.start).toFixed(1)}–${(sourceOffset + window.start + range.end).toFixed(1)} 秒的人声，已跳过并继续处理后续内容。`);
             } });
@@ -448,8 +450,11 @@ export async function prepareDubPlan({ source, settings, signal, status = () => 
       if (!incompleteRecognition) await cacheSet(recognitionKey, cues);
     }
   }
-  const model = resolveModel(settings, 'text');
+  const model = resolveTranslationModel(settings);
   const mode = dubContextMode(settings);
+  if (!translationContext && pinnedTerms.length) {
+    translationContext = createInterpretContext({ maxSentences: 12, maxChars: 3000, pinnedTerms });
+  }
   if (mode === 'sentence' && Array.isArray(prefixCues) && prefixCues.length) {
     const prefixIds = new Set(prefixCues.map(cue => cue.id));
     cues = [...prefixCues, ...cues].filter(cue => cue?.src && cue.end > cue.start).sort((a, b) => a.start - b.start || a.end - b.end);
@@ -572,7 +577,9 @@ export async function prepareDubPlan({ source, settings, signal, status = () => 
         for (let attempt = 0; attempt < 2; attempt++) {
           // Service/authentication errors are not formatting errors: never fan them out.
           try {
-            const response = await ask(system, { context, before, current, after, correction: lastError?.message });
+            const response = await ask(system, pinnedTerms.length
+              ? { context, before, current, after, glossary: translationContext?.terms() || pinnedTerms, correction: lastError?.message }
+              : { context, before, current, after, correction: lastError?.message });
             lastResponse = response;
             const parsed = parseJson(response);
             if (Array.isArray(parsed?.lines)) parsed.lines = parsed.lines.map(l => ({ ...l, zh: typeof l.zh === 'string' ? stripSubtitleDirections(l.zh) : l.zh }));
@@ -821,7 +828,7 @@ export async function runPlannedInterpret(opts) {
     if (!hasSubtitles && !isAsrReady(settings.asr)) throw new Error('当前视频未检测到字幕，请先配置语音识别（ASR）。');
     if (hasSubtitles) status('检测到视频字幕，正在使用字幕优先极速起播（免 ASR）…');
     const savedPlanKey = await dubKey({ videoId: videoIdentity(opts.sourceUrl), duration: source.duration,
-      subtitles: source.subtitles, text: modelIdentity(resolveModel(settings, 'text')),
+      subtitles: source.subtitles, text: modelIdentity(resolveTranslationModel(settings)),
       asr: modelIdentity(interpretAsr(settings.asr)), contextMode: dubContextMode(settings), preparationMode: settings.tts?.preparationMode, version: INTERPRET_VERSION });
     const savedPlan = opts.plan || await cacheGet(savedPlanKey);
     const realtime = !['full', 'buffered'].includes(settings.tts?.preparationMode);
@@ -845,7 +852,7 @@ export async function runPlannedInterpret(opts) {
     }
     let analysisRevision = 0;
     let productionLatency = 0;
-    const translationContext = createInterpretContext({ maxSentences: 12, maxChars: 3000 });
+    const translationContext = createInterpretContext({ maxSentences: 12, maxChars: 3000, pinnedTerms: settings?.pinnedTerms });
     for (const line of plan.lines.slice(-12)) translationContext.commit(line.src, line.zh);
     let refreshSpeakers = () => {};
     if (progressive) {
@@ -960,7 +967,7 @@ export async function runPlannedInterpret(opts) {
         if (start >= source.duration || waiting) {
           if (sentenceMode && hasSubtitles && !briefStarted && continuousReadySeconds(lines, ready, currentPlayhead, source.duration) >= 30) {
             briefStarted = true;
-            void rememberSubtitleBrief({ subtitles: source.subtitles, chat: opts.chat || completeChat, model: resolveModel(settings, 'text'), signal, briefBox }).catch(() => {});
+            void rememberSubtitleBrief({ subtitles: source.subtitles, chat: opts.chat || completeChat, model: resolveTranslationModel(settings), signal, briefBox }).catch(() => {});
           }
           await sleep(100);
           continue;
