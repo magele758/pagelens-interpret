@@ -6,7 +6,7 @@ import { escapeAttr, fieldBlock, renderTextProviders } from "./text-providers-ui
 import { applyUiTheme } from "./theme.js";
 import { testTranscriptions } from "../lib/asr.js";
 import { testConnection } from "../lib/openai.js";
-import { isAsrReady, isModelReady, isTtsReady, presetsFor } from "../lib/storage.js";
+import { formatPinnedTerms, isAsrReady, isModelReady, isTtsReady, parsePinnedTermsText, presetsFor } from "../lib/storage.js";
 import { beginTabCapture, discardCapture, recordFromCapture } from "../lib/tab-audio.js";
 import { TTS_LANGS, blobToWav, clearTtsRef, getTtsRef, setTtsRef, synthesizeTts, testTts } from "../lib/tts.js";
 
@@ -22,6 +22,19 @@ function renderSettingsForm() {
         key: "可空",
       }) + asrExtraFields(state.settings.asr),
     );
+  }
+  if ($("block-translation")) {
+    $("block-translation").querySelectorAll(".field, .row-btns").forEach((n) => n.remove());
+    const slot = state.settings.translation || { preset: "custom", baseUrl: "", model: "", apiKey: "" };
+    $("block-translation").insertAdjacentHTML("beforeend", fieldBlock("translation", slot, {
+      baseUrl: "留空则使用当前对话模型",
+      model: "留空则使用当前对话模型",
+      key: "可空",
+    }));
+  }
+  const termsInput = $("pinned-terms");
+  if (termsInput && document.activeElement !== termsInput) {
+    termsInput.value = formatPinnedTerms(state.settings.pinnedTerms);
   }
   if ($("block-tts")) {
     $("block-tts").querySelectorAll(".field, .row-btns, .tts-ref").forEach((n) => n.remove());
@@ -97,6 +110,12 @@ function ttsFields(tts) {
     </label>
     <label class="field">连续配音预缓存（秒，快速模式中途缓冲时也使用）
       <input data-k="tts.bufferSeconds" type="number" min="5" max="120" step="5" value="${Number(tts.bufferSeconds) || 30}" />
+    </label>
+    <label class="field">播放方式
+      <select data-k="tts.playbackMode">
+        <option value="sync" ${tts.playbackMode !== "stream" ? "selected" : ""}>整句合成后播放（默认）</option>
+        <option value="stream" ${tts.playbackMode === "stream" ? "selected" : ""}>按句流式播放</option>
+      </select>
     </label>
     <div class="tts-ref">
       <label class="field">参考音色
@@ -223,7 +242,23 @@ async function previewTts() {
   }
 }
 
+function bindPinnedTerms() {
+  const terms = $("pinned-terms");
+  if (!terms || terms.dataset.settingBound) return;
+  terms.dataset.settingBound = "true";
+  const commit = () => {
+    state.settings.pinnedTerms = parsePinnedTermsText(terms.value);
+  };
+  terms.addEventListener("input", commit);
+  terms.addEventListener("change", () => {
+    commit();
+    const formatted = formatPinnedTerms(state.settings.pinnedTerms);
+    if (formatted !== terms.value.trim()) terms.value = formatted;
+  });
+}
+
 function bindSettingFields() {
+  bindPinnedTerms();
   document.querySelectorAll("[data-k]").forEach((el) => {
     if (el.dataset.settingBound) return;
     el.dataset.settingBound = "true";

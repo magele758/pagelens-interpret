@@ -8,7 +8,7 @@ import { debugLog } from './debug-log.js';
 // Keep the original slice until recognition succeeds. A shorter decoding window
 // can recover a looping model without guessing which repeated words were spoken.
 export async function transcribeInterpretSlice(model, item, { signal, trace,
-  transcribe = transcribeAudio, onUnrecognized, timeoutMs = 60000 } = {}) {
+  transcribe = transcribeAudio, onUnrecognized, timeoutMs = 60000, initialPrompt, pinnedTerms } = {}) {
   signal?.throwIfAborted();
   let pcm;
   try { pcm = readPcmWav(await item.blob.arrayBuffer()); } catch { /* encoded tab capture */ }
@@ -28,6 +28,8 @@ export async function transcribeInterpretSlice(model, item, { signal, trace,
   }
   const request = blob => withInterpretDeadline(requestSignal => transcribe(model, blob, {
     filename: filenameForMime(blob.type || item.mime), signal: requestSignal, allowEmpty: true, trace,
+    ...(initialPrompt ? { initialPrompt } : {}),
+    ...(Array.isArray(pinnedTerms) && pinnedTerms.length ? { pinnedTerms } : {}),
   }), signal, timeoutMs, { stage: 'ASR 语音识别', trace });
   const validate = (segments, from, duration) => {
     if (hasRunawayRepetition(segments.map(s => s.text || '').join(' '))) {

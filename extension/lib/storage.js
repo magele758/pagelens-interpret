@@ -75,6 +75,66 @@ function emptyLangfuse() {
   };
 }
 
+export const PINNED_TERMS_LIMIT = 100;
+export const PINNED_TERM_SOURCE_MAX = 40;
+
+/** Drop blanks and illegal rows. source is at most 40 characters; cap is 100. */
+export function normalizePinnedTerms(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  const index = new Map();
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const source = String(item.source ?? "").trim();
+    const target = String(item.target ?? "").trim();
+    if (!source || !target || [...source].length > PINNED_TERM_SOURCE_MAX) continue;
+    const key = source.toLowerCase();
+    const at = index.get(key);
+    if (at != null) {
+      out[at] = { source: out[at].source, target };
+      continue;
+    }
+    if (out.length >= PINNED_TERMS_LIMIT) continue;
+    index.set(key, out.length);
+    out.push({ source, target });
+  }
+  return out;
+}
+
+/** One line is `source => target` or `source=target`. Blank and `#` lines are ignored. */
+export function parsePinnedTermsText(text) {
+  const items = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const sep = trimmed.includes("=>") ? "=>" : (trimmed.includes("=") ? "=" : "");
+    if (!sep) continue;
+    const at = trimmed.indexOf(sep);
+    items.push({ source: trimmed.slice(0, at).trim(), target: trimmed.slice(at + sep.length).trim() });
+  }
+  return normalizePinnedTerms(items);
+}
+
+export function formatPinnedTerms(terms) {
+  return normalizePinnedTerms(terms).map((item) => `${item.source} => ${item.target}`).join("\n");
+}
+
+/** Whisper / faster-whisper `initial_prompt`: pinned source strings, comma-joined. */
+export function pinnedTermsInitialPrompt(terms) {
+  return normalizePinnedTerms(terms).map((item) => item.source).join(", ");
+}
+
+/** Empty or incomplete slot stays null so callers keep the chat model. */
+export function normalizeTranslationModel(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const preset = String(raw.preset || "custom").trim() || "custom";
+  const baseUrl = String(raw.baseUrl || "").trim();
+  const model = String(raw.model || "").trim();
+  const apiKey = String(raw.apiKey ?? "");
+  if (!baseUrl && !model && !apiKey.trim()) return null;
+  return { preset, baseUrl, model, apiKey };
+}
+
 export const SUMMARY_INPUT_TOKENS = 200000;
 
 export function normalizeSummaryInputTokens(value) {
@@ -85,6 +145,8 @@ export function normalizeSummaryInputTokens(value) {
 export function defaultSettings() {
   return {
     text: { ...emptyModel(), summaryInputTokens: SUMMARY_INPUT_TOKENS },
+    translation: null,
+    pinnedTerms: [],
     multimodal: emptyModel(),
     asr: emptyAsr(),
     tts: emptyTts(),
@@ -117,6 +179,8 @@ export function normalizeSettings(raw) {
   merged.textRef = catalog.textRef;
   merged.text = { ...merged.text, ...catalog.text };
   merged.text.summaryInputTokens = normalizeSummaryInputTokens(merged.text.summaryInputTokens);
+  merged.pinnedTerms = normalizePinnedTerms(raw?.pinnedTerms);
+  merged.translation = normalizeTranslationModel(raw?.translation);
   merged.multimodal = { ...base.multimodal, ...(raw?.multimodal || {}) };
   merged.asr = { ...base.asr, ...(raw?.asr || {}) };
   merged.tts = { ...base.tts, ...(raw?.tts || {}) };
@@ -180,6 +244,8 @@ export async function applyOptionalLocalSettings() {
     if (extra.textRef && typeof extra.textRef === "object") next.textRef = extra.textRef;
     if (extra.asr && typeof extra.asr === "object") next.asr = { ...cur.asr, ...extra.asr };
     if (extra.tts && typeof extra.tts === "object") next.tts = { ...cur.tts, ...extra.tts };
+    if (extra.translation && typeof extra.translation === "object") next.translation = { ...(cur.translation || {}), ...extra.translation };
+    if (Array.isArray(extra.pinnedTerms)) next.pinnedTerms = extra.pinnedTerms;
     if (extra.langfuse && typeof extra.langfuse === "object") next.langfuse = { ...cur.langfuse, ...extra.langfuse };
     const saved = normalizeSettings(next);
     saved.shortcuts = saved.shortcuts.filter((s) => s.label && s.prompt);
@@ -202,6 +268,15 @@ export function resolveModel(settings, kind) {
     return settings.text;
   }
   return kind === "multimodal" ? settings.multimodal : settings.text;
+}
+
+/** Dedicated translation slot when both endpoint and model are set; otherwise the chat model. */
+export function resolveTranslationModel(settings) {
+  const slot = settings?.translation;
+  if (slot && typeof slot === "object" && String(slot.baseUrl || "").trim() && String(slot.model || "").trim()) {
+    return slot;
+  }
+  return resolveModel(settings, "text");
 }
 
 export function isModelReady(model) {

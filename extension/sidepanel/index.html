@@ -300,6 +300,19 @@
                   <details class="plain-detail"><summary>使用说明</summary><p class="lead">同声传译需要。自建服务选预设「自建 /v1/transcribe」，<code>POST {host}/v1/transcribe</code>；也可填 Groq / OpenAI 的 <code>/audio/transcriptions</code>。扩展不内置 Whisper。详见仓库 <code>docs/advanced-asr-tts.md</code>。</p></details>
                 </div>
                 <div class="divider"></div>
+                <div class="block" id="block-terms">
+                  <h4>固定术语</h4>
+                  <p>每行一条，<code>原文 => 译文</code> 或 <code>原文=译文</code>。同传时写入识别提示和翻译词表。</p>
+                  <label class="field">术语
+                    <textarea id="pinned-terms" rows="4" placeholder="PageLens => 页镜"></textarea>
+                  </label>
+                </div>
+                <div class="divider"></div>
+                <div class="block" id="block-translation">
+                  <h4>专用翻译模型（可选）</h4>
+                  <p>留空则同传翻译沿用当前对话模型。</p>
+                </div>
+                <div class="divider"></div>
                 <div class="block" id="block-tts">
                   <h4>中文配音（TTS）</h4>
                   <p>为译文生成中文配音；不配置也可显示中文字幕。</p>

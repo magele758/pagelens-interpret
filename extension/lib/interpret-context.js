@@ -1,11 +1,20 @@
+import { normalizePinnedTerms } from './storage.js';
+
 /** Context contains only successfully committed translations, in source order. */
-export function createInterpretContext({ maxSentences = 3, maxChars = 1500 } = {}) {
+export function createInterpretContext({ maxSentences = 3, maxChars = 1500, pinnedTerms } = {}) {
   let history = [];
   const glossary = new Map();
+  // User pins are already stable. They skip the count >= 2 gate and outrank learned pairs.
+  const pins = normalizePinnedTerms(pinnedTerms);
   return {
     reset() { history = []; glossary.clear(); },
     snapshot() { return history.map(item => ({ ...item })); },
-    terms() { return [...glossary.values()].filter(p => p.count >= 2).map(({ source, target }) => ({ source, target })); },
+    terms() {
+      const learned = [...glossary.values()].filter(p => p.count >= 2).map(({ source, target }) => ({ source, target }));
+      if (!pins.length) return learned;
+      const pinnedKeys = new Set(pins.map(p => p.source.toLowerCase()));
+      return [...pins, ...learned.filter(p => !pinnedKeys.has(p.source.toLowerCase()))];
+    },
     commit(src, zh, terms = []) {
       if (!src || !zh) return;
       history.push({ src, zh });
